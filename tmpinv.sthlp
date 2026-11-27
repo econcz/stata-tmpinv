@@ -1,26 +1,29 @@
 {smcl}
-{* *! version 1.1.0  20nov2025}{...}
+{* *! version 2.0.0  27nov2026}{...}
 {viewerjumpto "Syntax" "tmpinv##syntax"}{...}
 {viewerjumpto "Description" "tmpinv##description"}{...}
+{viewerjumpto "Methods" "tmpinv##methods"}{...}
 {viewerjumpto "Postestimation" "tmpinv##postestimation"}{...}
 {viewerjumpto "Remarks" "tmpinv##remarks"}{...}
 {viewerjumpto "Examples" "tmpinv##examples"}{...}
 {viewerjumpto "Stored results" "tmpinv##results"}{...}
+{viewerjumpto "Warnings and troubleshooting" "tmpinv##warnings"}{...}
+{viewerjumpto "Limitations" "tmpinv##limitations"}{...}
+{viewerjumpto "What's new" "tmpinv##whatsnew"}{...}
 
 {title:Title}
 {phang}
 {cmd:tmpinv} {hline 2} Tabular Matrix Problems via Pseudoinverse Estimation
-(TMPinv) is a modular two-step estimator for solving underdetermined, ill-posed,
-or structurally constrained allocation problems using least-squares and convex
-optimization
+(TMPinv), a two-step estimator for underdetermined, ill-posed or structurally
+constrained allocation problems using least squares and convex optimization
 
 {title:Requirements}
 
 {phang}
-Because Stata does not provide native convex optimization tools, estimation is
-performed using the Python 3 module {bf:pytmpinv}, which must be installed and
-available to Stata's Python integration. Installation can be performed from the
-system shell:
+Stata has no native convex optimization tools, so the estimation is performed
+by the Python 3 module {bf:pytmpinv} (version {bf:5.0.0} or later, with
+{bf:pyclsp} 5.0.0 or later) through Stata's Python integration. The module
+can be installed from the system shell:
 
 {phang}
 {cmd:. shell pip {space 1} install {space 18}pytmpinv}{p_end}
@@ -41,144 +44,148 @@ system shell:
 {synoptline}
 
 {syntab:Problem definition}
-{synopt :{it:string}}One of: {bf:full}/{bf:general} - full model or {bf: # #} -
-        reduced model with given matrix dimensions (rows columns), so that the
-        problem is estimated as a set of reduced problems constructed from
-        contiguous submatrices of the original table. For example, reduced =
-        (6, 6) implies 5×5 data blocks with 1 slack row and 1 slack column each
-        (edge blocks may be smaller). The minimum is {bf:3 3}.{p_end}
-{synopt :{opth red:uced(#)}}Position within the reduced model, from which the
-        respective reduced solution's results are loaded into {cmd:e()}, with
-        possible values ranging between {bf:-number of reduced problems}
-        (equivalent to {bf:1}) and {bf:number of reduced problems} (equivalent
-        to {bf:-1}) (default {bf:-1}). Requires reduced model.{p_end}
+{synopt :{it:string}}Model: {bf:full} (any string without digits)
+        {hline 1} the full model; {bf:# #} {hline 1} a reduced model with
+        blocks of ({it:r} − 1) × ({it:c} − 1) cells, where {it:r}, {it:c}
+        ≥ 3 are the given dimensions (edge blocks may be smaller), estimated
+        by block-coordinate (Gauss-Seidel) sweeps. For example, {bf:6 6}
+        gives blocks of 5 × 5 cells.{p_end}
+{synopt :{opth red:uced(#)}}Position of the block of a reduced model whose
+        results are loaded into {cmd:e()}, from {bf:-}{it:n} (the first of
+        {it:n} blocks) to {it:n} (the last); a negative position counts from
+        the last block (default {bf:-1}). Also allowed on
+        replay.{p_end}
 
 {syntab:Right-hand side}
-{synopt :{opth brow:(strings:string)}}Right-hand side vector of row totals,
-        {help varname:{it:varname}} or {it:name of an existing matrix}. Please
-        note that both {bf:brow({help strings:{it:string}})} and
-        {bf:bcol({help strings:{it:string}})} must be provided. Required.{p_end}
-{synopt :{opth bcol:(strings:string)}}Right-hand side vector of column totals,
-        {help varname:{it:varname}} or {it:name of an existing matrix}. Please
-        note that both {bf:brow({help strings:{it:string}})} and
-        {bf:bcol({help strings:{it:string}})} must be provided. Required.{p_end}
-{synopt :{opth bval:(strings:string)}}Right-hand side vector of known cell
-        values, {help varname:{it:varname}} or
-        {it:name of an existing matrix}.{p_end}
+{synopt :{opth brow:(strings:string)}}Row totals of {bf:X}, a
+        {help varname:{it:varname}} or the name of an existing matrix.
+        Required.{p_end}
+{synopt :{opth bcol:(strings:string)}}Column totals of {bf:X}, a
+        {help varname:{it:varname}} or the name of an existing matrix.
+        Required.{p_end}
+{synopt :{opth bval:(strings:string)}}Known cell values, the right-hand side
+        of the rows of {bf:model()}, a {help varname:{it:varname}} or the
+        name of an existing matrix.{p_end}
 
 {syntab:Left-hand side}
-{synopt :{opth s:lackvars(strings:string)}}Block {bf:S}, of shape
-        (m + p)×(m + p), of the design matrix {bf:A} = [{bf:C}, {bf:S}\ {bf:M},
-        {bf:Q}], {help varlist:{it:varlist}} or
-        {it:name of an existing matrix}. A diagonal sign slack (surplus) matrix
-        with entries in {{bf:0},{bf:±1}}: {bf:0} enforces equality (==
-        {bf:brow({help strings:{it:string}})} or
-        {bf:bcol({help strings:{it:string}})}), {bf:1} enforces a
-        lower-than-or-equal (≤) condition, {bf:-1} enforces a
-        greater-than-or-equal (≥) condition. The first m diagonal entries
-        correspond to row constraints, and the remaining p to column
-        constraints. Please note that, in the reduced model, {bf:S} is
-        ignored: slack behavior is derived implicitly from block-wise marginal
-        totals.{p_end}
-{synopt :{opth mod:el(strings:string)}}Block {bf:M} of the design matrix
-        {bf:A} = [{bf:C}, {bf:S}\ {bf:M}, {bf:Q}], {help varlist:{it:varlist}}
-        or {it:name of an existing matrix}. Each row defines a linear
-        restriction on the flattened solution matrix. The corresponding
-        right-hand side values must be provided in
-        {bf:bval({help strings:{it:string}})}. This block is used to encode
-        known cell values. Please note that, in the reduced model, {bf:M} must
-        be a unique row subset of an identity matrix (i.e.,
-        diagonal-only). Arbitrary or non-diagonal model matrices cannot be
-        mapped to reduced blocks, making the model infeasible.{p_end}
-{synopt :{opth i:(#)}}Grouping size for row    sum constraints in
-        APs/TMs.{p_end}
-{synopt :{opth j:(#)}}Grouping size for column sum constraints in
-        APs/TMs.{p_end}
-{synopt :{opt zerod:iagonal}}Enforce structural zero diagonals in
-        APs/TMs.{p_end}
-{synopt :{opt sym:metric}}Enforce symmetry of the estimated solution matrix
-        as: {bf:e(X)} = {bf:0.5} * ({bf:e(X)} + {bf:e(X)}'). Applies to
-        {bf:e(X)} only. For proper model symmetry, please add explicit symmetry
-        constraints to {bf:M} in a full-model solve instead of using this
-        option.{p_end}
+{synopt :{opth s:lackvars(strings:string)}}Block {bf:S} of the slack
+        coefficients of the totals, a {help varlist:{it:varlist}} or the
+        name of an existing matrix, with one row per row and column total
+        (row totals first) and entries in {{bf:0}, {bf:±1}}, a zero-padded
+        subset of ±{bf:I}: {bf:+1} encodes a "≤" total and {bf:−1} a "≥"
+        total; a total without a slack is an equality (least-squares) row.
+        By default, the slacks are non-negative (see {bf:noslacksign}), so
+        that a total is free on its feasible side and a least-squares row on
+        its infeasible side. Ignored in the reduced model, with a
+        note.{p_end}
+{synopt :{opth mod:el(strings:string)}}Block {bf:M} of the model rows, a
+        {help varlist:{it:varlist}} or the name of an existing matrix, with
+        {it:mp} columns (the cells of {bf:X}, row by row) and the right-hand
+        side {bf:bval()}; it encodes known cell values. In the reduced model,
+        {bf:M} must consist of rows of the identity matrix, i.e. each row
+        selects one cell.{p_end}
+{synopt :{opth i:(#)}}Number of consecutive rows of {bf:X} summed by one row
+        total (default {bf:1}); not supported in the reduced model.{p_end}
+{synopt :{opth j:(#)}}Number of consecutive columns of {bf:X} summed by one
+        column total (default {bf:1}); not supported in the reduced
+        model.{p_end}
+{synopt :{opt zerod:iagonal}}Add the soft model rows {it:x}ₖₖ = 0 for the
+        diagonal of {bf:X} (least-squares rows). Mutually exclusive with
+        {bf:exactdiagonal}.{p_end}
+{synopt :{opt exact:diagonal}}Enforce exact zeros on the diagonal of {bf:X}
+        by the bounds (0, 0) on the diagonal cells; the bounds must admit 0
+        there. Mutually exclusive with {bf:zerodiagonal}.{p_end}
+{synopt :{opt sym:metric}}Average the estimate with its transpose,
+        {cmd:e(X)} = ({cmd:e(X)} + {cmd:e(X)}')/2, after the fit (after the
+        sweeps in the reduced model). It applies to {cmd:e(X)} only; for a
+        symmetric model, add symmetry rows to {bf:M} in a full
+        model.{p_end}
 
 {syntab:Prior information}
-{synopt :{opth lower:bound(numlist)}}Lower bounds on cell values. If a single
-        value is given (please use missing values {bf:.} or {bf:.a-z} for
-        {bf:-∞}), it is applied to all m×p cells.{p_end}
-{synopt :{opth upper:bound(numlist)}}Upper bounds on cell values. If a single
-        value is given (please use missing values {bf:.} or {bf:.a-z} for
-        {bf:∞}), it is applied to all m×p cells.{p_end}
-{synopt :{opth replace:value(numlist)}}Final replacement value (real or missing
-        {bf:.} or {bf:.a-z}) for any cell in the solution matrix that violates
-        the bounds specified in {bf:lowerbound({help numlist:{it:numlist}})}
-        and {bf:upperbound({help numlist:{it:numlist}})} by more than a
-        tolerance equal to {bf:tolerance({help real:{it:real}})}.{p_end}
+{synopt :{opth lower:bound(numlist)}}Lower bounds on the cells: a single
+        value for all {it:mp} cells or one value per cell, row by row. A
+        missing value ({bf:.} or {bf:.a}{hline 1}{bf:.z}) denotes an
+        unbounded side ({bf:−∞}). The bounds are enforced exactly (block by
+        block in the reduced model).{p_end}
+{synopt :{opth upper:bound(numlist)}}Upper bounds on the cells, specified as
+        in {bf:lowerbound()} (a missing value denotes {bf:+∞}).{p_end}
+{synopt :{opth replace:value(numlist)}}Replacement value (a number or a
+        missing value) for the cells of a full or block model whose bounded
+        Step 1 did not converge and for the cells that violate their bounds
+        by more than {bf:tolerance()}, also after {bf:symmetric}, together
+        with their mirror cells (default {bf:.}). The replaced cells are
+        marked in {cmd:e(replaced)}. Mutually exclusive with
+        {bf:keepestimates}.{p_end}
+{synopt :{opt keep:estimates}}Do not replace any cell; {cmd:e(replaced)}
+        is a zero matrix.{p_end}
+{synopt :{opt noslacks:ign}}Do not require the slacks of {bf:S} to be
+        non-negative (by default, they are if {bf:S} is supplied). Ignored in
+        the reduced model.{p_end}
+{synopt :{opt scale}}Equilibrate the columns of {bf:A}{bf:Z} to unit L2
+        norms and solve both steps in the scaled variables.{p_end}
+{synopt :{opth sweep:limit(#)}}Maximum number of block sweeps in the reduced
+        model (default {bf:100}). The sweeps stop when the largest change of
+        a cell is below {bf:tolerance()}·max|{bf:X}| ({bf:tolerance()} for a
+        zero table); otherwise, a note is displayed.{p_end}
 
 {syntab:Estimation (first step)}
-{synopt :{opth r:(#)}}Number of refinement iterations for the
-        pseudoinverse-based estimator {bf:z-hat} (default {bf:1}).{p_end}
-{synopt :{opth z:(name)}}A symmetric idempotent matrix (projector) defining
-        the subspace for Bott-Duffin pseudoinversion. By default, the identity
-        matrix is used, reducing the Bott-Duffin inverse to the Moore-Penrose
-        case.{p_end}
-{synopt :{opth rcond:(real)}}Regularization parameter for the Moore-Penrose
-        and Bott-Duffin inverses, providing numerically stable inversion and
-        ensuring convergence of singular values. If {bf:-1}, an automatic
-        tolerance equal to {bf:tolerance({help real:{it:real}})} is
-        applied. If set to a {bf:positive number} in ({bf:0}, {bf:1}),
-        it specifies the relative cutoff below which small singular values are
-        treated as zero (default {bf:0}, i.e. no regularization).{p_end}
-{synopt :{opth tol:erance(real)}}Convergence tolerance for NRMSE change
-        between refinement iterations. If {bf:-1}, an automatic tolerance
-        equal to the {it:square root of machine epsilon} is applied. If set to
-        a {bf:non-negative number} in [{bf:0}, {bf:1}), it specifies a
-        custom tolerance for the estimator (default {bf:-1}).{p_end}
-{synopt :{opth iter:ationlimit(#)}}Maximum number of iterations allowed in the
-        refinement loop (default {bf:50}).{p_end}
+{synopt :{opth r:(#)}}Number of iterations of the residual-sign refinement
+        of Step 1 (default {bf:1}). In the reduced model with more than one
+        block, only {bf:r(1)} is supported.{p_end}
+{synopt :{opth z:(name)}}Symmetric idempotent matrix (projector) {bf:Z} on
+        the space of {bf:z} for the Bott-Duffin inverse. By default,
+        {bf:Z} = {bf:I}, i.e. the Moore-Penrose inverse.{p_end}
+{synopt :{opth rcond:(real)}}Relative cutoff on the singular values of
+        {bf:A}{bf:Z} (of each block in the reduced model): {bf:0} {hline 1}
+        the default √(max(rows, columns)·{it:ε}); {bf:-1} {hline 1} the value
+        of {bf:tolerance()}; a number in (0, 1) {hline 1} the cutoff itself
+        (default {bf:0}).{p_end}
+{synopt :{opth tol:erance(real)}}Tolerance of the refinement, of the KKT
+        check of Step 1, of the verification of Step 2, of the bound check of
+        {bf:replacevalue()} and of the sweeps of the reduced model: {bf:-1}
+        {hline 1} the square root of the machine epsilon; a number in (0, 1)
+        {hline 1} the tolerance itself (default {bf:-1}).{p_end}
+{synopt :{opth iter:ationlimit(#)}}Maximum number of refinement iterations
+        and of active-set passes in Step 1; {bf:0} {hline 1} {bf:50}
+        (default {bf:0}).{p_end}
 
 {syntab:Estimation (second step)}
-{synopt :{opt nofinal}}Suppress the second step, a convex programming problem
-        solved to refine {bf:z-hat}. The resulting solution {bf:z}^* minimizes
-        a weighted L1/L2 norm around {bf:z-hat} subject to {bf:A}{bf:z} =
-        {bf:b}.{p_end}
-{synopt :{opth alpha:(real)}}Regularization parameter (weight) in the final
-        convex program: {bf:α} = {bf:0} - Lasso (L1 norm), {bf:α} = {bf:1} -
-        Tikhonov Regularization/Ridge (L2 norm), or {bf:0} < {bf:α} < {bf:1}
-        - Elastic Net. If {bf:-1}, {bf:α} is chosen, based on an error
-        rule: {bf:α} = min({bf:1.0}, NRMSE_{{bf:α} = {bf:0}} / (NRMSE_{{bf:α}
-        = {bf:0}} + NRMSE_{{bf:α} = {bf:1}} +
-        {bf:tolerance({help real:{it:real}})})). If a
-        {help numlist:{it:numlist}}, with each value in [{bf:0}, {bf:1}], is
-        provided, each candidate is evaluated via a full solve, and the {bf:α}
-        with the smallest NRMSE is selected (default {bf:-1}).{p_end}
-{synopt :{opth cvx:opt(string asis)}}Python keyword arguments passed to the
-        CVXPY solver in {bf:pytmpinv}.{p_end}
+{synopt :{opt nofinal}}Skip Step 2, the convex correction, and return
+        {bf:z} = {bf:ẑ}.{p_end}
+{synopt :{opth alpha:(real)}}Weight {it:α} ∈ [0, 1] of the Step 2
+        objective: {bf:0} {hline 1} Lasso (L1); {bf:1} {hline 1} Ridge (L2);
+        in between {hline 1} Elastic Net (default {bf:1}). To choose
+        {it:α} by cross-validation, see {cmd:estat cvalpha}.{p_end}
+{synopt :{opth solv:er(string)}}Name of the CVXPY solver of Step 2, e.g.
+        {bf:clarabel}, {bf:osqp} or {bf:scs}. By default, OSQP is used for
+        {it:α} = 1 and CLARABEL otherwise, and a failed OSQP solve is
+        retried with CLARABEL; a named solver is not retried.{p_end}
+{synopt :{opth cvx:opt(string asis)}}Python keyword arguments for the
+        CVXPY solver, e.g. {cmd:cvxopt(max_iter=1000)}.{p_end}
 
 {syntab:Other}
-{synopt :{opt miss:ingokay}}Treat Stata missing values {bf:.} and {bf:.a-z} as
-        observations and forward them to {bf:pytmpinv} as {cmd:numpy.nan}. For
-        example, when at least two of {bf:brow({help strings:{it:string}})},
-        {bf:bcol({help strings:{it:string}})},
-        {bf:bval({help strings:{it:string}})},
-        {bf:slackvars({help strings:{it:string}})}, and
-        {bf:model({help strings:{it:string}})} are sourced from the dataset
-        and do not share the same number of rows.{p_end}
-{synopt :{opth condtol:erance(real)}}Singular-value cutoff for the custom
-        condition number function. If set to a {bf:missing value}, the
-        implementation uses an internal relative cutoff of {bf:1e-14}.{p_end}
+{synopt :{opt miss:ingokay}}Keep the observations with missing values in
+        the variables of {bf:brow()}, {bf:bcol()}, {bf:bval()},
+        {bf:slackvars()} and {bf:model()} and pass these values as
+        {cmd:numpy.nan}. {bf:pytmpinv} and {bf:pyclsp} require finite totals,
+        known values and blocks and stop with an error if a value is
+        missing.{p_end}
+{synopt :{opth condtol:erance(real)}}Relative singular-value cutoff of the
+        condition numbers (default {bf:1e-14}; a missing value also gives
+        {bf:1e-14}). It is independent of {bf:rcond()}.{p_end}
 
 {synoptline}
 {p2colreset}{...}
 {p 4 6 2}
 {help varname} and {help varlist} in {bf:brow({help strings:{it:string}})},
 {bf:bcol({help strings:{it:string}})}, {bf:bval({help strings:{it:string}})},
-{bf:slackvars({help strings:{it:string}})}, and
+{bf:slackvars({help strings:{it:string}})} and
 {bf:model({help strings:{it:string}})} may not contain time-series operators
-or factor variables and are filtered by {ifin} with missing values being
-excluded by default; see {help tsvarlist} and {help fvvarlist}.{p_end}
+or factor variables. They are filtered by {ifin}, and observations with
+missing values are excluded unless {bf:missingokay} is specified; see
+{help tsvarlist} and {help fvvarlist}.{p_end}
 {p 4 6 2}
-{opt by}, {opt collect}, {opt fp}, {opt rolling}, {opt statsby}, and {cmd:xi}
+{opt by}, {opt collect}, {opt fp}, {opt rolling}, {opt statsby} and {cmd:xi}
 are allowed; see {help prefix}.{p_end}
 {marker weight}{...}
 {p 4 6 2}
@@ -191,75 +198,127 @@ See {ul:{bf:Postestimation}} for features available after estimation.{p_end}
 {title:Description}
 
 {pstd}
-{cmd:tmpinv} implements the
-{bf:Convex Least Squares Programming (CLSP) estimator}, a modular two-step
-convex optimization framework, capable of addressing ill-posed and
-underdetermined problems. After reformulating a problem in its canonical form,
-{bf:A}{bf:z} = {bf:b} -- where {bf:A}^(r) = [{bf:C}, {bf:S}\
-{bf:M}^(r), {bf:Q}^(r)], {bf:C} - constraints matrix, {bf:S} - sign slack
-matrix, {bf:M}^(r) - model matrix, and {bf:Q}^(r) - zero matrix or reverse-sign
-slack matrix for residuals -- Step 1 yields an iterated (if r > 1) minimum-norm
-least-squares estimate {bf:zhat} = ({bf:A}_Z^†){bf:b} on a constrained subspace
-defined by a symmetric idempotent {bf:Z} (reducing to the Moore-Penrose
-pseudoinverse when {bf:Z} = {bf:I}) -- where ({bf:A}_Z^†)^(r) =
-(({bf:Z}({bf:A}^(r))^{c TT}{bf:A}^(r){bf:Z})^†){bf:Z}({bf:A}^(r))^{c TT} is the
-Bott-Duffin inverse with a left projector {bf:P}_Z^L (reduced to
-({bf:A}^†)^(r) = ((({bf:A}^(r))^{c TT}{bf:A}^(r))^†)({bf:A}^(r))^{c TT} when
-{bf:Z} = {bf:I}). The optional Step 2 corrects {bf:zhat} by solving a convex
-program, which penalizes deviations using a Lasso/Ridge/Elastic Net-inspired
-scheme parameterized by {bf:α} ∈ [{bf:0}, {bf:1}] and yields {bf:z}^*. The
-second step guarantees a unique solution for {bf:α} ∈ ({bf:0}, {bf:1}] and
-coincides with the Minimum-Norm BLUE (MNBLUE) when {bf:α} = {bf:1}.
+{cmd:tmpinv} implements Tabular Matrix Problems via Pseudoinverse Estimation
+(TMPinv), an application of the Convex Least Squares Programming (CLSP)
+estimator (Bolotov 2025) to allocation problems (AP), or tabular matrix
+problems (TM) for flow variables, such as transaction matrices and
+input-output tables. A matrix {bf:X} ∈ ℝᵐˣᵖ is estimated from its known row
+and column totals, known cells and bounds on the cells.
 
 {pstd}
-{cmd:tmpinv} focuses on a special case of the CLSP estimation, allocation
-problems ({bf:AP}s) (or, for flow variables, tabular matrix problems, {bf:TM}s)
-- in most cases, underdetermined problems involving matrices {bf:X} ∈ ℝ^{m×p}
-to be estimated, subject to known row and column sums, manifested as a block
-submatrix [(({bf:I}_{m/i} ⊗ {bf:1}_i) ⊗ {bf:1}_p)^{c TT}, ({bf:1}_m ⊗
-({bf:I}_{p/j} ⊗ {bf:1}_j)^{c TT})]^{c TT} in {bf:C} and a [row sums\
-column sums^{c TT}] subvector in {bf:b}.
+The estimation follows the CLSP 5.0 methodology and is performed by the
+Python modules {bf:pytmpinv} and {bf:pyclsp}; {helpb tmpinvl2} is a pure
+Mata implementation of the special case {it:α} = 1, and {helpb tmpinvi} a
+wrapper with pre- and postestimation options for data in memory.
+
+{marker methods}{...}
+{title:Methods}
 
 {pstd}
-{bf:Numerical stability of {bf:A}:}
+{bf:Canonical form.} The unknowns are the cells of {bf:X} stored row by
+row, {bf:x} = vec({bf:X}ᵀ), {it:n} = {it:mp}. TMPinv solves an AP (TM)
+problem of {helpb clsp}:
+
+{phang2}{c -} the constraint rows {bf:C} are the row and column totals; for
+{it:i} = {it:j} = 1, {bf:C} = [{bf:I}ₘ ⊗ {bf:1}ₚᵀ \ {bf:1}ₘᵀ ⊗ {bf:I}ₚ],
+and grouped totals ({it:i}, {it:j} > 1) sum {it:i} consecutive rows or
+{it:j} consecutive columns;{p_end}
+{phang2}{c -} the right-hand side {bf:b} stacks the row totals
+({cmd:brow()}), the column totals ({cmd:bcol()}) and the known values
+({cmd:bval()}) of the model rows {bf:M} ({cmd:model()}), which select the
+known cells;{p_end}
+{phang2}{c -} {cmd:zerodiagonal} adds the soft model rows {it:x}ₖₖ = 0,
+whereas {cmd:exactdiagonal} fixes the diagonal cells at zero by
+bounds;{p_end}
+{phang2}{c -} signed slacks ({cmd:slackvars()}) make a total an inequality
+on its feasible side.{p_end}
 
 {pstd}
-For general cases, the conditioning of {bf:A} -- with respect to the problem
-constraints (i.e., rows) in [{bf:C}, {bf:S}] -- is analyzed from the point of
-view of its sensitivity to (a) iterations in Step 1 (using a decomposition
-derived from the inequality kappa({bf:A}) ≤ kappa({bf:B}) kappa([{bf:C},
-{bf:S}]), where {bf:B} is ({bf:A}^(r))^†[{bf:C}, {bf:S}], the variable part of
-{bf:A} in terms of iterations), and (b) dropping a single row in [{bf:C},
-{bf:S}]. To assess the angular alignment of rows in [{bf:C}, {bf:S}] as
-vectors, a cosine-based mean root square alignment (RMSA) is constructed, with
-values close to ±1 indicating near-collinearity and potential ill-conditioning
-and values near 0 implying near-orthogonality and improved numerical stability
-(RMSA can be calculated for both [{bf:C}, {bf:S}] and [{bf:C}, {bf:S}] reduced
-by one row accompanied by changes in conditioning and solutions).
+{bf:The estimator.} CLSP solves the canonical system in two steps:
+
+{p 8 11 2}
+1. {bf:Step 1} finds the best least-squares fit of the totals and known
+cells: the minimum-norm pseudoinverse solution or, with bounds on the cells
+or signed slacks, a bounded least-squares solution (bounded-variable least
+squares, BVLS) on the retained system {bf:A}ₖ, i.e. {bf:A}{bf:Z} with the
+singular values below the cutoff {cmd:rcond()} set to zero.{p_end}
+{p 8 11 2}
+2. {bf:Step 2} (unless {cmd:nofinal}) keeps this fit and selects, among all
+tables that attain it, the one closest to the unbounded pseudoinverse
+estimate {bf:ẑ}₀ ({cmd:e(zhat0)}) in a Lasso, Ridge or Elastic Net sense
+({it:α}), subject to the bounds.{p_end}
 
 {pstd}
-{bf:Goodness of fit:}
+The properties that matter most in practice:
+
+{phang2}{c -} {bf:Soft totals, exact bounds.} The totals, the known values
+and the rows of {cmd:zerodiagonal} are least-squares rows: in an
+inconsistent system, they are traded off against each other, although an
+individual row may still be met exactly. Only the bounds on the cells and
+the signs of the slacks are exact; a hard-constraint mode is not
+implemented.{p_end}
+{phang2}{c -} {bf:ρ and residual.} {it:ρ} ({cmd:e(rho)}) is the smallest
+residual of the retained system {bf:A}ₖ under the bounds; {it:ρ} = 0 means
+feasibility within this numerical rank, not that the totals hold exactly.
+{cmd:e(residual)} is the residual on the original rows; it equals {it:ρ} up
+to solver accuracy unless singular values were discarded.{p_end}
+{phang2}{c -} {bf:α.} All values of {it:α} attain the same {it:ρ}; the
+default {it:α} = 1 (Ridge) gives the minimum-norm table for {bf:Z} =
+{bf:I}. Without active bounds or signed slacks, Step 2 returns the Step 1
+estimate for every {it:α}.{p_end}
+{phang2}{c -} {bf:Defaults and working set.} {cmd:rcond(0)} is the cutoff
+√(max(rows, columns)·{it:ε}); the condition numbers use
+{cmd:condtolerance()}, not {cmd:rcond()}. {cmd:e(n_fixed)} counts the
+final working set of Step 1, not the cells at a bound.{p_end}
 
 {pstd}
-The CLSP estimator employs goodness-of-fit statistics robust to the (potential)
-underdeterminedness of solved problems: partial R^2 (i.e., the adaptation of
-R^2 to the CLSP structure, where the term "partial" stands for statistics
-related to the subvector {bf:x}^* in {bf:z}^*, corresponding to the columns of
-{bf:C} and {bf:M}, as opposed to {bf:y}^*  in {bf:z}^*, corresponding to the
-columns of {bf:S} and {bf:Q}), normalized RMSE (NRMSE), t-test for the mean of
-the NRMSE -- with the sample generated via bootstrap resampling of residuals
-(quicker) or from repeated reestimations based on randomly generated {bf:b}
-(more precise, Monte Carlo simulation) -- and a diagnostic interval derived
-from the condition number of {bf:A} and the norms of residuals and {bf:b}
-(constructed from the condition number inequality, where the residuals are
-assumed to be the perturbation, and perturbation for each value of {bf:z}^* is
-considered to be uniform).
+The solvers, the verification of Step 2, the fallbacks and the diagnostics
+are those of {helpb clsp}; see {help clsp##methods:Methods} in {helpb clsp}.
+
+{pstd}
+{bf:Reduced model.} For large tables, {bf:X} can be split into contiguous
+blocks of ({it:r} − 1) × ({it:c} − 1) cells, given as {it:string} = {bf:r c}
+instead of {bf:full}. The blocks are fitted by block-coordinate
+(Gauss-Seidel) sweeps: in each sweep, every block is fitted by CLSP to the
+row and column totals net of the other blocks, with its known cells and
+bounds.
+
+{phang2}{c -} {bf:Start.} The sweeps start from the minimum-norm fit of the
+totals, with the known values inserted and the bounds applied.{p_end}
+{phang2}{c -} {bf:Stopping.} The sweeps stop when the largest change of a
+cell is below {cmd:tolerance()}·max|{bf:X}| ({cmd:tolerance()} for a zero
+table) or at {cmd:sweeplimit()}, with a note; {cmd:e(sweeps)} reports their
+number. The threshold is relative, but the number of sweeps can still
+change with the units of the data.{p_end}
+{phang2}{c -} {bf:Convergence.} If every block keeps the nonzero singular
+directions needed for its least-squares update, the sweeps converge toward
+a least-squares fit of the full problem, but not necessarily toward the
+minimum-norm (Step 2) solution of the full model.{p_end}
+{phang2}{c -} {bf:Partition.} {cmd:rcond()} is applied to the singular
+values of each block separately, so that the result depends on the
+partition.{p_end}
+{phang2}{c -} {bf:Restrictions.} {bf:M} must consist of rows of the
+identity matrix; {cmd:slackvars()} is ignored (with a note); grouped totals
+({it:i}, {it:j} > 1) and, with more than one block, {cmd:r()} > 1 are
+errors.{p_end}
+{phang2}{c -} {bf:Results.} {cmd:e(X)} is the table after the last sweep;
+the CLSP results in {cmd:e()} refer to the block {cmd:e(model_i)} of the
+last sweep.{p_end}
+
+{pstd}
+{bf:After the fit.} With {cmd:symmetric}, the table is averaged with its
+transpose, ({bf:X} + {bf:X}ᵀ)/2. The cells of a full or block model whose
+Step 1 did not converge ({cmd:e(step1)} {it:not converged}) and the cells
+outside their bounds by more than {cmd:tolerance()} (with their mirror
+cells under {cmd:symmetric}) are set to {cmd:replacevalue()} and marked in
+{cmd:e(replaced)}, unless {cmd:keepestimates} is specified.
 
 {marker postestimation}{...}
 {title:Postestimation}
 
 {pstd}
-For total RMSA and sensitivity of [{bf:C}, {bf:S}] to dropping one row:
+Row-deletion correlogram: the total RMSA of the constraint rows and the
+effect of deleting each of them:
 {break}
 {cmdab:. tmpinv estat corr}
 [{cmd:,} {it:options}]
@@ -268,35 +327,32 @@ For total RMSA and sensitivity of [{bf:C}, {bf:S}] to dropping one row:
 {synopthdr}
 {synoptline}
 
-{synopt :{opth red:uced(#)}}Position within the reduced model, from which the
-        respective reduced solution's results are loaded into {cmd:e()}, with
-        possible values ranging between {bf:-number of reduced problems}
-        (equivalent to {bf:1}) and {bf:number of reduced problems} (equivalent
-        to {bf:-1}) (default {bf:e(model_i)}).{p_end}
-{synopt :{opt reset:}}Force recomputation of all diagnostic values instead of
-        replaying previously stored results.{p_end}
-{synopt :{opth thresh:old(real)}}If positive, limits the output to constraints
-        with {bf:e(rmsa_i)} ≥ {bf:threshold({help real:{it:real}})}.{p_end}
-{synopt :{opt bar}}Display a vertical bar chart for {bf:e(rmsa_i)} or for the
-        stored result named in {bf:matrix({help strings:{it:string}})}. If the
-        stored result is a matrix, a panel of bar charts is produced, with the
-        number of columns controlled by {bf:ncols({help #:{it:#}})}. Mutually
-        exclusive with {bf:hbar}.{p_end}
-{synopt :{opt hbar}}Display a horizontal bar chart for {bf:e(rmsa_i)} or for
-        the stored result named in {bf:matrix({help strings:{it:string}})}. If
-        the stored result is a matrix, a panel of horizontal bar charts is
-        produced, with the number of columns controlled by
-        {bf:ncols({help #:{it:#}})}. Mutually exclusive with {bf:bar}.{p_end}
-{synopt :{opth mat:rix(string)}}Stored result in e() to graph
-        (default {bf:rmsa_i}). Requires {bf:bar} or {bf:hbar}.{p_end}
-{synopt :{opth ncol:s(#)}}Number of columns in the graph panel when plotting
-        a matrix (default {bf:1}). Requires {bf:bar} or {bf:hbar}.{p_end}
+{synopt :{opth red:uced(#)}}Position of the block of a reduced model to
+        use, loaded into {cmd:e()}; a negative position counts from the last
+        block (default {bf:-1}, the last block, also after a replay with
+        another {bf:reduced()}).{p_end}
+{synopt :{opt reset:}}Recompute the diagnostics instead of replaying the
+        stored results.{p_end}
+{synopt :{opth thresh:old(real)}}If positive, limit the output to the
+        constraint rows with {bf:e(rmsa_i)} ≥
+        {bf:threshold({help real:{it:real}})}.{p_end}
+{synopt :{opt bar}}Display a vertical bar chart of {bf:e(rmsa_i)} or of the
+        stored result named in {bf:matrix({help strings:{it:string}})}. For
+        a matrix, a panel of bar charts is produced, with the number of
+        columns set by {bf:ncols({help #:{it:#}})}. Mutually exclusive with
+        {bf:hbar}.{p_end}
+{synopt :{opt hbar}}Display a horizontal bar chart, as {bf:bar}. Mutually
+        exclusive with {bf:bar}.{p_end}
+{synopt :{opth mat:rix(string)}}Stored result in e() to graph (default
+        {bf:rmsa_i}). Requires {bf:bar} or {bf:hbar}.{p_end}
+{synopt :{opth ncol:s(#)}}Number of columns of the graph panel for a
+        matrix (default {bf:1}). Requires {bf:bar} or {bf:hbar}.{p_end}
 
 {synoptline}
 {p2colreset}{...}
 
 {pstd}
-For the bootstrap/Monte Carlo t-test for the mean of NRMSE:
+Bootstrap or Monte Carlo t-test for the mean of the NRMSE:
 {break}
 {cmdab:. tmpinv estat ttest}
 [{cmd:,} {it:options}]
@@ -305,50 +361,97 @@ For the bootstrap/Monte Carlo t-test for the mean of NRMSE:
 {synopthdr}
 {synoptline}
 
-{synopt :{opth red:uced(#)}}Position within the reduced model, from which the
-        respective reduced solution's results are loaded into {cmd:e()}, with
-        possible values ranging between {bf:-number of reduced problems}
-        (equivalent to {bf:1}) and {bf:number of reduced problems} (equivalent
-        to {bf:-1}) (default {bf:e(model_i)}).{p_end}
-{synopt :{opt reset:}}Force a new generation of the t-test sample instead of
-        replaying previously stored results.{p_end}
-{synopt :{opth sample:size(#)}}Size of the Monte Carlo simulated sample under
-        H0 (default {bf:50}).{p_end}
-{synopt :{opth seed:(#)}}Optional random seed to override the default
-        (default {bf:123456789}).{p_end}
-{synopt :{opth dist:ribution(string)}}Distribution for generating synthetic
-        {bf:b} vectors. One of: {bf:normal}, {bf:uniform}, or {bf:laplace}
-        (default {bf:normal}). Requires {bf:simulate}.{p_end}
-{synopt :{opt part:ial}}Run the t-test on the partial NRMSE: during
-        simulation, the entries in {bf:C} are preserved and the entries in
-        {bf:M} are simulated.{p_end}
-{synopt :{opt sim:ulate}}Perform a parametric Monte Carlo simulation by
-        generating synthetic right-hand side vectors {bf:b}. Otherwise, execute
-        a nonparametric bootstrap procedure on residuals without
-        re-estimation.{p_end}
-{synopt:{opth l:evel(#)}}Set confidence level (default {bf:95}){p_end}
+{synopt :{opth red:uced(#)}}Position of the block of a reduced model to
+        use, loaded into {cmd:e()}; a negative position counts from the last
+        block (default {bf:-1}, the last block, also after a replay with
+        another {bf:reduced()}).{p_end}
+{synopt :{opt reset:}}Draw a new sample instead of replaying the stored
+        results.{p_end}
+{synopt :{opth sample:size(#)}}Size of the sample of NRMSE values under
+        H₀ (default {bf:50}).{p_end}
+{synopt :{opth seed:(#)}}Random seed (default {cmd:e(seed)}, initially
+        {bf:123456789}).{p_end}
+{synopt :{opth dist:ribution(string)}}Distribution of the simulated
+        {bf:b}: {bf:normal} (standard), {bf:uniform} (on [−1, 1)) or
+        {bf:laplace} (scale 1) (default {bf:normal}). Requires
+        {bf:simulate}.{p_end}
+{synopt :{opt part:ial}}Test the partial NRMSE: in the simulation, the
+        entries of {bf:b}_C are kept and those of {bf:b}_M are
+        simulated.{p_end}
+{synopt :{opt sim:ulate}}Monte Carlo test: refit the model with simulated
+        right-hand sides {bf:b}. Otherwise, the fitted residuals are
+        resampled (bootstrap) without re-estimation.{p_end}
+{synopt:{opth l:evel(#)}}Confidence level (default {bf:95}).{p_end}
 
 {synoptline}
 {p2colreset}{...}
+
+{pstd}
+The results of the test are those of {helpb ttesti} and are stored in
+{cmd:r()}.
+
+{pstd}
+Choice of {it:α} by {it:K}-fold cross-validation over the model rows (the
+known cells) of the full model or of a block:
+{break}
+{cmdab:. tmpinv estat cvalpha}
+[{cmd:,} {it:options}]
+
+{synoptset 35 tabbed}{...}
+{synopthdr}
+{synoptline}
+
+{synopt :{opth red:uced(#)}}Position of the block of a reduced model to
+        use, loaded into {cmd:e()}; a negative position counts from the last
+        block (default {bf:-1}, the last block, also after a replay with
+        another {bf:reduced()}).{p_end}
+{synopt :{opth alphas:(numlist)}}Candidate values of {it:α} in [{bf:0},
+        {bf:1}] (default {bf:0 0.25 0.5 0.75 1}).{p_end}
+{synopt :{opth folds:(#)}}Number of folds, at least {bf:2} (default
+        {bf:5}).{p_end}
+{synopt :{opth seed:(#)}}Random seed (default {cmd:e(seed)}).{p_end}
+
+{synoptline}
+{p2colreset}{...}
+
+{pstd}
+The rows of {bf:M} are split at random into folds; the rows of {bf:C} are
+never held out. For each fold and candidate, the model is refitted without
+the held-out rows, and the root mean squared prediction error (RMSE) of
+their values is recorded. Ties are resolved in favor of the largest valid
+{it:α} ({it:α} = 1 if it is a candidate). The model is not changed: to
+apply the best {it:α}, rerun {cmd:tmpinv} with {bf:alpha()}.
+
+{pstd}
+The result is not informative (best {it:α} = 1) if there are no or too
+few known cells, {bf:nofinal} is specified, no bounds or slack signs are
+active under a diagonal {bf:Z}, all candidates give the same mean RMSE or
+fewer than two candidates are valid. The results are stored in
+{cmd:r(cv)} (columns {bf:alpha}, {bf:cv_rmse_mean}, {bf:cv_rmse_sd} and
+{bf:valid}), {cmd:r(best)}, {cmd:r(informative)} and {cmd:r(reason)}.
 
 {marker remarks}{...}
 {title:Remarks}
 
 {pstd}
-{cmd:tmpinv} requires an executable of a Python 3 installation
-(Python 3.10 or higher) set with the help of {cmd:python set exec} command!
-{break}For Python users, there is a standalone Python implementation {browse "https://pypi.org/project/pytmpinv/"} with the same functionality.
-{break}Likewise, for R users, there is an R equivalent {browse "https://cran.r-project.org/web/packages/rtmpinv/"}.
-{break}For a pure Stata alternative, with reduced second step functionality,
-consult {helpb tmpinvl2}.
+{cmd:tmpinv} requires a Python 3 installation (Python 3.11 or later) set
+with {cmd:python set exec}; see {helpb python}. A pure Stata alternative,
+which solves Step 2 for {it:α} = 1 without a convex-programming solver, is
+{helpb tmpinvl2}; a wrapper with pre- and postestimation options is
+{helpb tmpinvi}.
 
 {pstd}
-For detailed information on {cmd:python set exec}, consult {helpb python}.
+For reproducibility across platforms, all CLSP implementations compute the
+condition numbers from the singular values above the relative cutoff
+{cmd:condtolerance()}·{it:σ}ₘₐₓ.
 
 {pstd}
-To ensure cross-platform reproducibility, all CLSP implementations use a
-{bf:modified condition number function} based on singular values, with a
-relative cutoff equal to {bf:condtolerance * the largest singular value}.
+The same estimator is available in Python
+({browse "https://pypi.org/project/pytmpinv/":pytmpinv}), R
+({browse "https://cran.r-project.org/package=rtmpinv":rtmpinv}), Julia
+({browse "https://github.com/econcz/TMPinv.jl":TMPinv.jl}, a port of rtmpinv)
+and MATLAB ({browse "https://github.com/econcz/mtmpinv":mtmpinv}); their
+READMEs contain the same examples with their output.
 
 {marker examples}{...}
 {title:Examples}
@@ -387,8 +490,10 @@ relative cutoff equal to {bf:condtolerance * the largest singular value}.
         {cmd:. matlist X_true}
         {cmd:. display "X_hat: "}
         {cmd:. matlist e(X)}
-        {cmd:. mata: ss_res = sum((st_matrix("X_true")  - st_matrix("e(X)"))         :^2)}
-        {cmd:. mata: ss_tot = sum((st_matrix("X_true") :- mean(st_matrix("X_true"))) :^2)}
+        {cmd:. mata: ss_res = sum((st_matrix("X_true")  - }{...}
+{cmd:st_matrix("e(X)"))         :^2)}
+        {cmd:. mata: ss_tot = sum((st_matrix("X_true") :- }{...}
+{cmd:mean(st_matrix("X_true"))) :^2)}
         {cmd:. mata: st_numscalar("r2_user", 1 - ss_res/ss_tot)}
         {cmd:. di as res %-32s "R2_user_defined:" %5.4f r2_user}
         {cmd:. estat ttest, samplesize(30) seed(`seed') distribution(normal)}
@@ -419,7 +524,8 @@ relative cutoff equal to {bf:condtolerance * the largest singular value}.
         {cmd:. mata:            st_matrix("bval", b_val)}
         {cmd:. local l      = 0}
         {cmd:. local u      = .}
-        {cmd:. local LHS    "brow(brow) bcol(bcol) bval(bval) model(M) zerod sym"}
+        {cmd:. local LHS    "brow(brow) bcol(bcol) bval(bval) model(M) }{...}
+{cmd:zerod sym"}
         {cmd:. quiet tmpinv 20 20, `LHS' lower(`l') upper(`u') r(1) alpha(1.0)}
 
         * results
@@ -427,122 +533,434 @@ relative cutoff equal to {bf:condtolerance * the largest singular value}.
         {cmd:. matlist X_true}
         {cmd:. display "X_hat: "}
         {cmd:. matlist e(X)}
-        {cmd:. mata: ss_res = sum((st_matrix("X_true")  - st_matrix("e(X)"))         :^2)}
-        {cmd:. mata: ss_tot = sum((st_matrix("X_true") :- mean(st_matrix("X_true"))) :^2)}
+        {cmd:. mata: ss_res = sum((st_matrix("X_true")  - }{...}
+{cmd:st_matrix("e(X)"))         :^2)}
+        {cmd:. mata: ss_tot = sum((st_matrix("X_true") :- }{...}
+{cmd:mean(st_matrix("X_true"))) :^2)}
         {cmd:. mata: st_numscalar("r2_user", 1 - ss_res/ss_tot)}
         {cmd:. di as res %-32s "R2_user_defined:" %5.4f r2_user}
         {cmd:. estat ttest, samplesize(30) seed(`seed') distribution(normal)}
+
+        * AP (TM) 3 x 3 with known row and column sums: lower, upper and
+        * cell-specific bounds
+        {cmd:. clear}
+        {cmd:. matrix brow = (1 \ 10 \ 10)}
+        {cmd:. matrix bcol = (1 \ 10 \ 10)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. display "step1: " e(step1) ", rho = " %6.4f e(rho)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0 0 0 0 0 0 }{...}
+{cmd:0 0 5) upper(. . . . 4.5 . . . 5)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. display "step1: " e(step1) ", rho = " %6.4f e(rho)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) upper(4.6)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. display "step1: " e(step1) ", rho = " %6.4f e(rho) ", }{...}
+{cmd:residual = " %6.4f e(residual)}
+
+        * AP (TM) 3 x 3 with x >= 0: a zero diagonal as soft model rows vs.
+        * exact zeros via bounds
+        {cmd:. matrix brow = (10 \ 1 \ 1)}
+        {cmd:. matrix bcol = (10 \ 1 \ 1)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) zerodiagonal}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. display "zerodiagonal: rho = " %6.4f e(rho)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) exactdiagonal}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. display "exactdiagonal: rho = " %6.4f e(rho)}
+
+        * AP (TM) 5 x 5 trade matrix with a zero diagonal and feasible totals
+        {cmd:. set seed 42}
+        {cmd:. mata: X_true = (2 * runiform(5, 5)) :* (1 :- I(5)); }{...}
+{cmd:st_matrix("X_true", X_true)}
+        {cmd:. mata: st_matrix("brow", rowsum(X_true)); st_matrix("bcol", }{...}
+{cmd:colsum(X_true)')}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) exactdiagonal}
+        {cmd:. mata: diagonal(st_matrix("e(X)"))'}
+        {cmd:. display "residual = " %8.1e e(residual)}
+
+        * AP (TM) 3 x 3 with inconsistent totals (row sums: 21, column sums: 22)
+        {cmd:. matrix brow = (1 \ 10 \ 10)}
+        {cmd:. matrix bcol = (1 \ 10 \ 11)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) alpha(1)}
+        {cmd:. display "unbounded: rho = " %6.4f e(rho) ", final = " }{...}
+{cmd:e(final_status) ", solver = " e(solver)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) alpha(0)}
+        {cmd:. display "x >= 0, alpha = 0: rho = " %6.4f e(rho) ", final }{...}
+{cmd:= " e(final_status) ", solver = " e(solver)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) alpha(0.5)}
+        {cmd:. display "x >= 0, alpha = 0.5: rho = " %6.4f e(rho) ", }{...}
+{cmd:final = " e(final_status) ", solver = " e(solver)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) alpha(1)}
+        {cmd:. display "x >= 0, alpha = 1: rho = " %6.4f e(rho) ", final }{...}
+{cmd:= " e(final_status) ", solver = " e(solver)}
+        {cmd:. matlist e(X), format(%9.4f)}
+
+        * AP (TM) 5 x 5 with x >= 0 and 6 noisy known values (an inconsistent
+        * system), followed by the results
+        {cmd:. clear}
+        {cmd:. set seed 4}
+        {cmd:. mata: X_true = 3 * runiform(5, 5); X_true = X_true :* }{...}
+{cmd:(runiform(5, 5) :>= 0.3)}
+        {cmd:. mata: idx = order(runiform(25, 1), 1)[1..6]; M = I(25)[idx, .]}
+        {cmd:. mata: st_matrix("M", M); st_matrix("bval", M * }{...}
+{cmd:vec(X_true') + 0.3 * rnormal(6, 1, 0, 1))}
+        {cmd:. mata: st_matrix("brow", rowsum(X_true)); st_matrix("bcol", }{...}
+{cmd:colsum(X_true)')}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) bval(bval) }{...}
+{cmd:model(M) lower(0)}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. display "rho = " %6.4f e(rho) ", residual = " %6.4f }{...}
+{cmd:e(residual) ", rank = " e(rank)}
+        {cmd:. display "step1: " e(step1) ", rho: " e(rho_source) ", }{...}
+{cmd:final: " e(final_status) ", solver: " e(solver)}
+        {cmd:. display "kkt_error = " %8.1e e(kkt_error) ", bound_error = }{...}
+{cmd:" %8.1e e(bound_error) ", eq_error = " %8.1e e(eq_error)}
+        {cmd:. tmpinv}
+        {cmd:. estat ttest, samplesize(30) seed(4) partial}
+
+        * AP (TM) 3 x 3 symmetric table with an asymmetric cell-specific bound:
+        * replacevalue() and keepestimates
+        {cmd:. matrix brow = (3 \ 5 \ 4)}
+        {cmd:. matrix bcol = (3 \ 5 \ 4)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) upper(. }{...}
+{cmd:0.1 . . . . . . .) symmetric}
+        {cmd:. matlist e(X), format(%9.4f)}
+        {cmd:. matlist e(replaced)}
+        {cmd:. quiet tmpinv full, brow(brow) bcol(bcol) lower(0) upper(. }{...}
+{cmd:0.1 . . . . . . .) symmetric keepestimates}
+        {cmd:. matlist e(X), format(%9.4f)}
 
 {marker results}{...}
 {title:Stored results}
 
 {pstd}
 {cmd:tmpinv} stores the following in {cmd:e()}:
-{break}(developers may be interested in {cmd:. ereturn list, all})
 
 {synoptset 23 tabbed}{...}
 {p2col 5 23 26 2: Scalars}{p_end}
-{synopt:{cmd:e(N)}}number of observations{p_end}
-{synopt:{cmd:e(r)}}number of refinement iterations performed in the first step
-       {p_end}
-{synopt:{cmd:e(rcond)}}regularization parameter for the Moore-Penrose and
-Bott-Duffin inverses{p_end}
-{synopt:{cmd:e(tolerance)}}convergence tolerance for NRMSE change between
-       refinement iterations{p_end}
-{synopt:{cmd:e(alpha)}}regularization parameter (weight) in the final convex
-       program{p_end}
-{synopt:{cmd:e(kappaC)}}spectral kappa() for [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:e(kappaB)}}spectral kappa() for {bf:B} = {bf:A}[{bf:C},
-       {bf:S}]^†{p_end}
-{synopt:{cmd:e(kappaA)}}spectral κ() for {bf:A}{p_end}
-{synopt:{cmd:e(r2_partial)}}R^2 for {bf:M} in {bf:A}{p_end}
-{synopt:{cmd:e(nrmse)}}root mean square error calculated from {bf:A} and
-       normalized by standard deviation (NRMSE){p_end}
-{synopt:{cmd:e(nrmse_partial)}}root mean square error calculated from {bf:M} in
-       {bf:A} and normalized by standard deviation (NRMSE){p_end}
+{synopt:{cmd:e(N)}}number of observations in {cmd:e(sample)}{p_end}
+{synopt:{cmd:e(r)}}number of refinement iterations performed in Step 1{p_end}
+{synopt:{cmd:e(rcond)}}relative cutoff on the singular values ({bf:0}
+       {hline 1} the default cutoff, {bf:-1} {hline 1} the
+       tolerance){p_end}
+{synopt:{cmd:e(tolerance)}}tolerance of the estimator{p_end}
+{synopt:{cmd:e(alpha)}}weight {it:α} of the Step 2 objective{p_end}
+{synopt:{cmd:e(rank)}}effective rank of {bf:A}{bf:Z}, i.e. the rank of
+       {bf:A}ₖ{p_end}
+{synopt:{cmd:e(rho)}}{it:ρ} = ‖{bf:b} − {bf:w}*‖₂, the smallest residual
+       norm of the retained system {bf:A}ₖ under the bounds (missing with
+       {bf:nofinal}){p_end}
+{synopt:{cmd:e(residual)}}residual norm ‖{bf:b} − {bf:A}{bf:z}‖₂ on the
+       original {bf:A}{p_end}
+{synopt:{cmd:e(kappaC)}}condition number of [{bf:C}, {bf:S}, {bf:0}]{p_end}
+{synopt:{cmd:e(kappaB)}}condition number of {bf:A}[{bf:C}, {bf:S},
+       {bf:0}]⁺{p_end}
+{synopt:{cmd:e(kappaA)}}condition number of {bf:A}{p_end}
+{synopt:{cmd:e(rmsa)}}total RMSA of the constraint rows (after
+       {cmd:estat corr}){p_end}
+{synopt:{cmd:e(r2_partial)}}R² of the model rows {bf:M}{p_end}
+{synopt:{cmd:e(nrmse)}}NRMSE of all rows of {bf:A}{p_end}
+{synopt:{cmd:e(nrmse_partial)}}NRMSE of the model rows {bf:M}{p_end}
+{synopt:{cmd:e(slack_sign)}}{bf:1} if the slacks of {bf:S} are
+       non-negative, {bf:0} otherwise{p_end}
+{synopt:{cmd:e(scale)}}{bf:1} if the columns of {bf:A}{bf:Z} are
+       equilibrated, {bf:0} otherwise{p_end}
+{synopt:{cmd:e(n_fixed)}}number of components of {bf:z} in the final
+       working set of Step 1, i.e. fixed at a bound; it is not the number
+       of binding bounds, since a free component can also end at a
+       bound{p_end}
+{synopt:{cmd:e(kkt_error)}}largest KKT violation of Step 1 (without
+       bounds, of {bf:ẑ}₀, unweighted){p_end}
+{synopt:{cmd:e(bound_error)}}largest bound violation of {bf:z}{p_end}
+{synopt:{cmd:e(eq_error)}}equality error ‖{bf:A}ₖ{bf:z} − {bf:w}*‖₂ of
+       Step 2 (missing with {bf:nofinal}){p_end}
+{p 8 8 2}(the scalars and macros of the CLSP model and all matrices except
+{cmd:e(X)} and {cmd:e(replaced)} refer to the full model or to the block
+{cmd:e(model_i)}){p_end}
 
 {p2col 5 23 26 2: Macros}{p_end}
 {synopt:{cmd:e(cmdline)}}command as typed{p_end}
 {synopt:{cmd:e(cmd)}}{cmd:tmpinv}{p_end}
 {synopt:{cmd:e(estat_cmd)}}program used to implement {cmd:estat}{p_end}
-{synopt:{cmd:e(title)}}estimator title{p_end}
-{synopt:{cmd:e(model_i)}}position within the reduced model{p_end}
-{synopt:{cmd:e(model_n)}}number of reduced problems{p_end}
-{synopt:{cmd:e(final)}}presence of the second step in estimation, {bf:True} or
-       {bf:False}{p_end}
-{synopt:{cmd:e(seed)}}random seed in the Monte Carlo-based t-test{p_end}
-{synopt:{cmd:e(distribution)}}distribution for generating simulated {bf:b}
-            vectors in the Monte Carlo-based t-test{p_end}
+{synopt:{cmd:e(title)}}title of the estimation{p_end}
+{synopt:{cmd:e(model_i)}}position of the block loaded into {cmd:e()}
+       ({bf:1} in the full model){p_end}
+{synopt:{cmd:e(model_n)}}number of blocks ({bf:1} in the full model){p_end}
+{synopt:{cmd:e(sweeps)}}number of block sweeps of the reduced model
+       ({bf:.} in the full model){p_end}
+{synopt:{cmd:e(final)}}{bf:True} if Step 2 was requested, {bf:False}
+       otherwise{p_end}
+{synopt:{cmd:e(step1)}}status of Step 1: {bf:converged},
+       {bf:bvls fallback} or {bf:not converged: }{it:reason}{p_end}
+{synopt:{cmd:e(rho_source)}}source of {bf:w}*: {bf:pinv}, {bf:bvls} or
+       {bf:skipped} (with {bf:nofinal}){p_end}
+{synopt:{cmd:e(final_status)}}status of Step 2: {bf:optimal},
+       {bf:optimal_inaccurate}, {bf:skipped} or
+       {bf:fallback: }{it:reason}{p_end}
+{synopt:{cmd:e(solver)}}solver of Step 2, e.g. {bf:OSQP}, {bf:CLARABEL} or
+       {bf:none (anchor feasible)}{p_end}
+{synopt:{cmd:e(retry)}}reason of a retry with CLARABEL, or
+       {bf:None}{p_end}
+{synopt:{cmd:e(polish)}}outcome of the polish of the {it:α} = 1 solution
+       on its active set: {bf:True}, {bf:False} or {bf:None}{p_end}
+{synopt:{cmd:e(seed)}}random seed of {cmd:estat ttest} and
+       {cmd:estat cvalpha}{p_end}
+{synopt:{cmd:e(distribution)}}distribution of the simulated {bf:b} in
+       {cmd:estat ttest, simulate}{p_end}
 
 {p2col 5 23 26 2: Matrices}{p_end}
-{synopt:{cmd:e(X)}}m×p matrix of the full solution{p_end}
-{synopt:{cmd:e(zhat)}}vector of the first-step estimate{p_end}
-{synopt:{cmd:e(z)}}vector of the final solution. If the second step is
-       disabled, it equals {bf:zhat}{p_end}
-{synopt:{cmd:e(x)}}m×p matrix containing the variable component of {bf:z}{p_end}
-{synopt:{cmd:e(y)}}vector containing the slack component of {bf:z}{p_end}
-{synopt:{cmd:e(z_lower)}}lower bound of the diagnostic interval (confidence
-       band) based on kappa({bf:A}) for {bf:z}{p_end}
-{synopt:{cmd:e(z_upper)}}upper bound of the diagnostic interval (confidence
-       band) based on kappa({bf:A}) for {bf:z}{p_end}
-{synopt:{cmd:e(x_lower)}}lower bound of the diagnostic interval (confidence
-       band) based on kappa({bf:A}) for {bf:x}{p_end}
-{synopt:{cmd:e(x_upper)}}upper bound of the diagnostic interval (confidence
-       band) based on kappa({bf:A}) for {bf:x}{p_end}
-{synopt:{cmd:e(y_lower)}}lower bound of the diagnostic interval (confidence
-       band) based on kappa({bf:A}) for {bf:y}{p_end}
-{synopt:{cmd:e(y_upper)}}upper bound of the diagnostic interval (confidence
-       band) based on kappa({bf:A}) for {bf:y}{p_end}
+{synopt:{cmd:e(X)}}{it:m} × {it:p} estimate of the whole table{p_end}
+{synopt:{cmd:e(replaced)}}{it:m} × {it:p} indicator of the cells of
+       {cmd:e(X)} set to {bf:replacevalue()} ({bf:1}) or not ({bf:0}){p_end}
+{synopt:{cmd:e(zhat0)}}unbounded Step 1 estimate {bf:ẑ}₀ =
+       {bf:A}ₖ⁺{bf:b}, the anchor of Step 2{p_end}
+{synopt:{cmd:e(zhat)}}Step 1 estimate {bf:ẑ}{p_end}
+{synopt:{cmd:e(z)}}final solution {bf:z}; equals {bf:ẑ} if Step 2 is
+       skipped or falls back{p_end}
+{synopt:{cmd:e(x)}}variable component {bf:x} of {bf:z} as a matrix of
+       the full model or of the block{p_end}
+{synopt:{cmd:e(y)}}slack component ({bf:y}, {bf:y}ᵣ) of {bf:z}{p_end}
+{synopt:{cmd:e(x_lb)}}lower bounds on the cells (missing if
+       unbounded){p_end}
+{synopt:{cmd:e(x_ub)}}upper bounds on the cells (missing if
+       unbounded){p_end}
+{synopt:{cmd:e(z_lower)}}lower sensitivity band of {bf:z}, based on
+       {it:κ}({bf:A}){p_end}
+{synopt:{cmd:e(z_upper)}}upper sensitivity band of {bf:z}, based on
+       {it:κ}({bf:A}){p_end}
+{synopt:{cmd:e(x_lower)}}lower sensitivity band of {bf:x}{p_end}
+{synopt:{cmd:e(x_upper)}}upper sensitivity band of {bf:x}{p_end}
+{synopt:{cmd:e(y_lower)}}lower sensitivity band of {bf:y}{p_end}
+{synopt:{cmd:e(y_upper)}}upper sensitivity band of {bf:y}{p_end}
 
 {p2col 5 23 26 2: Functions}{p_end}
 {synopt:{cmd:e(sample)}}marks estimation sample{p_end}
 {p2colreset}{...}
 
 {pstd}
-In addition to the above, the following is stored in {cmd:r()}:
+Hidden results, listed by {cmd:ereturn list, all}, hold the internal state:
+{cmd:e(iteration_limit)}, {cmd:e(r_max)}, {cmd:e(tol_v)},
+{cmd:e(rmsa_failures)} and {cmd:e(nrmse_ttest_failures)}; the matrices
+{cmd:e(A)}, {cmd:e(rhs)}, {cmd:e(Z)}, {cmd:e(C_idx)}, {cmd:e(sv_discarded)},
+{cmd:e(rmsa_i)}, {cmd:e(rmsa_d*)} and {cmd:e(nrmse_ttest)}; the fitted
+(block) models {cmd:e(tmpinv)} and the flag {cmd:e(full)}, from which
+{cmd:estat} and the replay reproduce the fit.
+
+{pstd}
+In addition, the following is stored in {cmd:r()}:
 
 {synoptset 23 tabbed}{...}
+{p2col 5 23 26 2: Macros}{p_end}
+{synopt:{cmd:r(inverse)}}type of the generalized inverse
+       ({bf:Moore-Penrose} or {bf:Bott-Duffin}){p_end}
+{synopt:{cmd:r(x_bounds)}}bounds on the cells as displayed in the
+       summary{p_end}
+
 {p2col 5 23 26 2: Matrices}{p_end}
-{synopt:{cmd:r(rmsa_i)}}summary statistics for RMSA after dropping one row in
-       [{bf:C}, {bf:S}] ({bf:i} indicates each row){p_end}
-{synopt:{cmd:r(rmsa_dkappaC)}}summary statistics for changes in {bf:e(kappaC)}
-       after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(rmsa_dkappaB)}}summary statistics for changes in {bf:e(kappaB)}
-       after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(rmsa_dkappaA)}}summary statistics for changes in {bf:e(kappaA)}
-       after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(rmsa_dnrmse)}}summary statistics for changes in {bf:e(nrmse)}
-       after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(rmsa_dzhat)}}summary statistics for changes in {bf:e(zhat)}
-       (L2 norm) after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(rmsa_dz)}}summary statistics for changes in {bf:e(z)}
-       (L2 norm) after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(rmsa_dx)}}summary statistics for changes in {bf:e(x)}
-       (L2 or Frobenius norm) after dropping one row in [{bf:C}, {bf:S}]{p_end}
-{synopt:{cmd:r(z_lower)}}summary statistics for the lower bound of the
-       diagnostic interval (confidence band) based on kappa({bf:A}) for
-       {bf:z}{p_end}
-{synopt:{cmd:r(z_upper)}}summary statistics for the upper bound of the
-       diagnostic interval (confidence band) based on kappa({bf:A}) for
-       {bf:z}{p_end}
-{synopt:{cmd:r(x_lower)}}summary statistics for the lower bound of the
-       diagnostic interval (confidence band) based on kappa({bf:A}) for
-       {bf:x}{p_end}
-{synopt:{cmd:r(x_upper)}}summary statistics for the upper bound of the
-       diagnostic interval (confidence band) based on kappa({bf:A}) for
-       {bf:x}{p_end}
-{synopt:{cmd:r(y_lower)}}summary statistics for the lower bound of the
-       diagnostic interval (confidence band) based on kappa({bf:A}) for
-       {bf:y}{p_end}
-{synopt:{cmd:r(y_upper)}}summary statistics for the upper bound of the
-       diagnostic interval (confidence band) based on kappa({bf:A}) for
-       {bf:y}{p_end}
+{synopt:{cmd:r(rmsa_i)}}summary statistics (min, max, mean, sd) of the
+       RMSAᵢ after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dkappaC)}}summary statistics of the changes of
+       {cmd:e(kappaC)} after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dkappaB)}}summary statistics of the changes of
+       {cmd:e(kappaB)} after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dkappaA)}}summary statistics of the changes of
+       {cmd:e(kappaA)} after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dnrmse)}}summary statistics of the changes of
+       {cmd:e(nrmse)} after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dzhat)}}summary statistics of the changes of
+       {cmd:e(zhat)} (L2 norm) after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dz)}}summary statistics of the changes of {cmd:e(z)}
+       (L2 norm) after deleting each constraint row{p_end}
+{synopt:{cmd:r(rmsa_dx)}}summary statistics of the changes of {cmd:e(x)}
+       (L2 or Frobenius norm) after deleting each constraint row{p_end}
+{synopt:{cmd:r(z_lower)}}summary statistics of the lower sensitivity band
+       of {bf:z}{p_end}
+{synopt:{cmd:r(z_upper)}}summary statistics of the upper sensitivity band
+       of {bf:z}{p_end}
+{synopt:{cmd:r(x_lower)}}summary statistics of the lower sensitivity band
+       of {bf:x}{p_end}
+{synopt:{cmd:r(x_upper)}}summary statistics of the upper sensitivity band
+       of {bf:x}{p_end}
+{synopt:{cmd:r(y_lower)}}summary statistics of the lower sensitivity band
+       of {bf:y}{p_end}
+{synopt:{cmd:r(y_upper)}}summary statistics of the upper sensitivity band
+       of {bf:y}{p_end}
 {p2colreset}{...}
 
 {pstd}
-Note that results stored in r() are updated when the command is replayed and
-will be replaced when any r-class command is run after the estimation command,
-including {cmd:estat corr} and {cmd:estat ttest}.
+The results in {cmd:r()} are updated when the command is replayed and are
+replaced by any later r-class command, including {cmd:estat corr},
+{cmd:estat ttest} and {cmd:estat cvalpha}.
+
+{marker warnings}{...}
+{title:Warnings and troubleshooting}
+
+{pstd}
+{cmd:tmpinv} displays the warnings of {bf:pytmpinv} and {bf:pyclsp} (Python
+{it:RuntimeWarning}s and {it:UserWarning}s) as notes ({cmd:note: ...}) and
+their input errors as error messages. The estimates are still returned after a
+note. The outcome is recorded in {cmd:e(step1)} and {cmd:e(final_status)},
+together with the achieved errors {cmd:e(kkt_error)}, {cmd:e(bound_error)} and
+{cmd:e(eq_error)}.
+
+{pstd}
+A fit is usable as intended if {cmd:e(step1)} is {it:converged} or
+{it:bvls fallback} and {cmd:e(final_status)} does not start with
+{it:fallback}.
+
+{pstd}
+The notes, their meaning and remedies:
+
+{phang}{bf:note: User-provided S is ignored in the reduced model.}{p_end}
+{pmore}{cmd:slackvars()} was specified with a reduced model. {it:Remedy:}
+fit the full model to use signed slacks.{p_end}
+
+{phang}{bf:note: Reduced model: the block sweeps did not converge in …}
+{bf:sweeps (…); increase sweep_limit.}{p_end}
+{pmore}The last table is returned; it may not reproduce the totals.
+{it:Remedy:} increase {cmd:sweeplimit()} or use larger blocks.{p_end}
+
+{phang}{bf:note: Bounded least-squares active set did not converge}
+{bf:(<reason>); using scipy BVLS}{p_end}
+{pmore}The active-set method of the bounded Step 1 cycled ({it:cycle}),
+reached {cmd:iterationlimit()} passes ({it:iteration_limit}) or failed the
+KKT verification ({it:KKT error … > tol_g = …}).
+{cmd:scipy.optimize.lsq_linear} solved the same problem, and its solution
+passed the same verification; {cmd:e(step1)} is {it:bvls fallback}.
+{it:Remedy:} usually none, since the result is a verified bounded
+least-squares solution. If the note occurs often, equilibrate the columns
+({cmd:scale}) or, for {it:iteration_limit}, increase
+{cmd:iterationlimit()}.{p_end}
+
+{phang}{bf:note: Bounded least-squares active set did not converge}
+{bf:(<reason>; scipy BVLS: <error>); the last feasible estimate is}
+{bf:kept}{p_end}
+{pmore}Both methods failed. {cmd:e(zhat)} is the last feasible point of the
+active-set method: it satisfies the bounds but is not a verified minimizer.
+{cmd:e(step1)} is {it:not converged: <reason>}, and {cmd:e(kkt_error)}
+reports its KKT violation. Step 2 is still run, but its target {bf:w}* is
+then not the bounded least-squares fit. {it:Remedy:} do not use the
+estimate as a least-squares solution; equilibrate the columns with
+{cmd:scale} (or rescale the columns and the bounds before the fit) or
+discard near-null directions with a larger {cmd:rcond()}.{p_end}
+
+{phang}{bf:note: Step 2 failed (<reason>); falling back to zhat}{p_end}
+{pmore}The solution of Step 2 was not accepted: the solver raised an error,
+returned a status other than {it:optimal} or {it:optimal_inaccurate} or
+failed the verification ({it:verification failed: …} or, for the check of
+the returned solution, {it:final verification failed: …}). With the default
+solver for {it:α} = 1 (OSQP), this happens only after a retry with
+CLARABEL. The Step 1 estimate is returned ({cmd:e(z)} = {cmd:e(zhat)}),
+{cmd:e(final_status)} is {it:fallback: <reason>}, and {cmd:e(residual)} is
+that of {bf:ẑ}.{p_end}
+{pmore}{it:Remedy:} the Step 1 estimate remains a (bounded) least-squares
+solution, and only the selection by {it:α} is lost. Try {cmd:scale},
+another solver ({cmd:solver(clarabel)}, {cmd:solver(ecos)} or
+{cmd:solver(scs)}) or solver options in {cmd:cvxopt()}. Without active
+bounds or signed slacks and with a diagonal {bf:Z}, Step 2 does not change
+{bf:ẑ}, and {cmd:nofinal} skips it.{p_end}
+
+{pstd}
+The notes of {cmd:estat corr}, {cmd:estat ttest} and {cmd:estat cvalpha} are
+those of {help clsp##warnings:clsp}. Invalid inputs (e.g. totals of the wrong
+length, {cmd:model()} without {cmd:bval()}, malformed bounds, an invalid
+specification of the reduced model or {cmd:symmetric} for a non-square
+table) stop with an error message that names the problem.
+
+{marker limitations}{...}
+{title:Limitations}
+
+{phang}{c -} {bf:Soft totals and known values.} The totals, the known values
+and the rows of {cmd:zerodiagonal} are least-squares rows: in an
+inconsistent system, they are traded off against each other and are in
+general not met exactly, although an individual row may still be met
+exactly. Exact restrictions are available only as bounds (non-negativity,
+upper limits, fixed cells by equal bounds, {cmd:exactdiagonal}); signed
+slacks ({cmd:slackvars()}) make a total an inequality only on its feasible
+side.{p_end}
+{phang}{c -} {bf:Reduced model.} If every block keeps the nonzero singular
+directions needed for its least-squares update (as with the default
+cutoff), the sweeps converge toward a least-squares fit of the full problem,
+but not necessarily toward the minimum-norm (Step 2) solution of the full
+model, so that the estimate differs from the full-model estimate when the
+least-squares solution is not unique.{p_end}
+{pmore}A cutoff {cmd:rcond()} applies to the singular values of each block
+separately, so that the sweeps then fit another objective than the full
+model with the same cutoff, and the result depends on the partition
+{cmd:reduced()}. The stopping threshold is relative to max|{bf:X}|, but the
+number of sweeps can still change with the units of the data. The
+convergence is linear and can be slow (one CLSP fit per block and sweep);
+reaching {cmd:sweeplimit()} issues a note.{p_end}
+{pmore}The model rows must select cells; signed slacks and grouped totals
+({it:i}, {it:j} > 1) are not supported; the stored diagnostics refer
+to the block fits of the last sweep only ({cmd:e(model_i)},
+{cmd:e(model_n)}).{p_end}
+{phang}{c -} {bf:Symmetrization after the fit.} {cmd:symmetric} averages the
+estimate with its transpose after the fit: asymmetric bounds can then be
+violated (the cells concerned are set to {cmd:replacevalue()}), and known
+cells are preserved only if their mirror cells are known with the same
+values.{p_end}
+{phang}{c -} {bf:Step 2 needs active bounds.} Without bounds (and signed
+slacks), Step 2 returns the Step 1 estimate for every {it:α}.{p_end}
+{phang}{c -} {bf:Heuristic diagnostics.} The t-tests, the sensitivity bands
+and the correlogram are heuristic diagnostics without statistical coverage
+(see {help clsp##limitations:Limitations} in {helpb clsp}).{p_end}
+{phang}{c -} {bf:Dense matrices.} All matrices are dense, and the number of
+unknowns is {it:mp}: the canonical matrix of a full model has ({it:m} +
+{it:p} + {it:l}) × {it:mp} entries, and its singular value decomposition
+and the ({it:mp}) × ({it:mp}) projector {bf:Z} are computed and stored. The
+Python implementation needs about 0.3 s and 20 MB for a 40 × 40 table and
+4 s and 328 MB for an 80 × 80 table ({cmd:lowerbound(0)}); larger tables
+require the reduced model or another method.{p_end}
+
+{marker whatsnew}{...}
+{title:What's new in version 2.0.0}
+
+{pstd}
+Version 2.0.0 follows the CLSP 5.0 methodology of {bf:pytmpinv} 5.0.0 and
+{bf:pyclsp} 5.0.0, which it requires:
+
+{p 8 10 2}
+- the bounds on the cells are enforced exactly by CLSP (block-wise in the
+reduced model) instead of being repaired afterwards; {bf:replacevalue()} is a
+safeguard for non-converged blocks and violations after symmetrization, with
+the replaced cells marked in the new {cmd:e(replaced)}, and the new
+{bf:keepestimates} disables it;{p_end}
+{p 8 10 2}
+- a single value of {bf:lowerbound()} or {bf:upperbound()} applies to all cells
+also when the other bound is given per cell (it bounded only the first
+cell);{p_end}
+{p 8 10 2}
+- the reduced model is estimated by block-coordinate (Gauss-Seidel) sweeps
+(new {bf:sweeplimit()} and {cmd:e(sweeps)}), so that the reduced solution is
+fitted to the row and column totals of the full table;{p_end}
+{p 8 10 2}
+- new options {bf:exactdiagonal}, {bf:noslacksign} (the slacks of {bf:S} are
+non-negative by default), {bf:scale}, and {bf:solver()}; {bf:alpha()} takes a
+single value, and {it:α} is chosen by cross-validation with the new
+{cmd:estat cvalpha};{p_end}
+{p 8 10 2}
+- new stored results of the CLSP model: {cmd:e(rank)}, {cmd:e(rho)},
+{cmd:e(residual)}, {cmd:e(zhat0)}, {cmd:e(x_lb)}, {cmd:e(x_ub)}, the statuses of
+both steps, and the achieved errors;{p_end}
+{p 8 10 2}
+- the fitted (block) models are stored in {cmd:e()}, so that {cmd:estat}
+reproduces them exactly and keeps the results of {cmd:estat corr} and
+{cmd:estat ttest} for each block;{p_end}
+{p 8 10 2}
+- {bf:if}, {bf:in}, and {cmd:by} were not applied to the data passed to
+{bf:pytmpinv} (the whole dataset was used); this is fixed;{p_end}
+{p 8 10 2}
+- an unknown option produces an error instead of being ignored, an invalid
+{bf:cvxopt()} a Stata error instead of a Python traceback, and
+{cmd:estat ttest} without a finite NRMSE sample (e.g. no {bf:model()} rows)
+only the note of {bf:pyclsp} instead of the error "no observations".{p_end}
 
 {title:Author}
 

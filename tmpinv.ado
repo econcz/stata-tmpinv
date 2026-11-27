@@ -1,51 +1,57 @@
-*! version 1.1.0  20nov2025  I I Bolotov
+*! version 2.0.0  27nov2026  I I Bolotov
 program define tmpinv, eclass byable(recall)
 	version 16.0
 	/*
-		The Tabular Matrix Problems via Pseudoinverse Estimation (TMPinv) is a  
-		two-stage estimation method that reformulates structured table-based    
-		systems - such as allocation problems, transaction matrices, and        
-		input–output tables - as structured least-squares problems. Based on the
-		Convex Least Squares Programming (CLSP) framework, TMPinv solves systems
-		with row and column constraints, block structure, and optionally reduced
-		dimensionality by (1) constructing a canonical constraint form and      
-		applying a pseudoinverse-based projection, followed by (2) a            
-		convex-programming refinement stage to improve fit, coherence, and      
-		regularization (e.g., via Lasso, Ridge, or Elastic Net).                
+		tmpinv estimates Tabular Matrix Problems via Pseudoinverse Estimation
+		(TMPinv) with the Python modules pytmpinv and pyclsp (5.0.0 or later).
+		A table X, e.g. a transaction matrix or an input-output table, is
+		estimated from its row and column totals, known cells and bounds on the
+		cells by the two steps of CLSP: a pseudoinverse estimate with the bounds
+		enforced exactly (BVLS), then a verified convex correction in a Lasso,
+		Ridge or Elastic Net sense (alpha).
 
-		Author: Ilya Bolotov, MBA, Ph.D.                                        
-		Date: 20 August 2025                                                    
+		A reduced model is estimated by block-coordinate (Gauss-Seidel) sweeps
+		over contiguous blocks. The fitted (block) models are stored in
+		e(tmpinv) for estat and for the replay of a block (reduced()).
+
+		Author: Ilya Bolotov, MBA, Ph.D.
+		Date: 27 November 2026
 	*/
 	tempname vars TMPinv warnings error
-	// replay last result                                                       
+	// replay last result
 	if replay() {
 		if _by() {
 			error 190
 		}
-		cap conf mat e(x)
+		cap conf mat e(X)
 		if _rc {
 			di as err "results of tmpinv not found"
 			exit 301
 		}
 		syntax, [REDuced(numlist int max=1 >=-`e(model_n)' <=`e(model_n)')]
-		_update `reduced'							   // switch result
+		_update `reduced'							   // load the (block) fit
 		_summary									   // print summary
 		exit 0
 	}
-	// syntax                                                                   
+	// syntax
 	syntax																	///
 	[anything] [if] [in], [													///
 		REDuced(int -1) BROW(string) BCOL(string) BVAL(string)				///
 		Slackvars(string) MODel(string) i(int 1) j(int 1) ZERODiagonal		///
-		SYMmetric LOWERbound(numlist miss) UPPERbound(numlist miss)			///
-		REPLACEvalue(numlist miss max=1) r(int 1) Z(name) RCOND(real 0)		///
-		TOLerance(real -1) ITERationlimit(int 0) noFINAL					///
-		alpha(numlist >=-1 <=1 sort) CVXopt(string asis) MISSingokay		///
-		CONDTOLerance(real 1e-14) *											///
+		EXACTdiagonal SYMmetric LOWERbound(numlist miss)					///
+		UPPERbound(numlist miss) REPLACEvalue(numlist miss max=1)			///
+		KEEPestimates noSLACKSign SCALE SWEEPlimit(int 100) r(int 1)		///
+		Z(name) RCOND(real 0) TOLerance(real -1) ITERationlimit(int 0)		///
+		noFINAL																///
+		alpha(numlist max=1 >=0 <=1) SOLVer(string) CVXopt(string asis)		///
+		MISSingokay CONDTOLerance(real 1e-14) *								///
 	]
-	// adjust and preprocess options for Python's TMPinv module                 
-	loc reduced =      cond(  "`reduced'"   != "", "`reduced'", "")
-	loc options              `"`options'    reduced(`reduced')"'
+	// check the options and convert them to arguments of tmpinv()
+	if (`"`options'"' != "" & ! ustrregexm(`"`anything'"', "^estat", 1))      {
+		di as err `"option `options' not allowed"'
+		exit 198
+	}
+	loc options             `"`options'    reduced(`reduced')"'
 	if           ustrregexm( `"`anything'"',       "^estat",     1)           {
 		_estat `=ustrregexrf(`"`anything'"',       "^estat", "", 1)', `options'
 		exit 0
@@ -54,14 +60,16 @@ program define tmpinv, eclass byable(recall)
 		cap numlist          `"`anything'"',       int range(>=1) min(2) max(2)
 		if _rc             == 125 {
 			di as err                 "Each reduced block must be at "		///
-									  "least (3, 3) to allow a solvable "	///
-									  "CLSP submatrix with a slack "		///
-									  "(surplus) structure"
+									  "least (3, 3), i.e. 2×2 data blocks."
 			exit 198
 		}
-		else if _rc exit _rc
-		loc      rm_list  =  "[" +											///
-							  ustrregexra("`r(numlist)'", "\s+", ", ") + "]"
+		else if _rc {
+			di as err                 "reduced must be a pair of whole "	///
+									  "numbers (rows, columns), each ≥ 3."
+			exit 198
+		}
+		loc      rm_list  =  "(" +											///
+							  ustrregexra("`r(numlist)'", "\s+", ", ") + ")"
 	}
 	else    loc  rm_list  "None"
 	if ("`slackvars'"                                        != "")           {
@@ -84,8 +92,8 @@ program define tmpinv, eclass byable(recall)
 			exit 198
 		}
 	}
-	if ("`brow'" == ""            &  "`bcol'"                == "")           {
-		di as err "options brow() and bcol() required"
+	if ("`brow'" == ""            |  "`bcol'"                == "")           {
+		di as err                     "Both b_row and b_col must be provided."
 		exit 198
 	}
 	if ("`brow'"                                             != "")           {
@@ -124,26 +132,21 @@ program define tmpinv, eclass byable(recall)
 		}
 		else       if `rc' == 103 error 103
 	}
-	if (`i' <  0            | `j'            <  0)                            {
-		di as err "i() and j() must be non-negative"
+	if (`i' <  1            | `j'            <  1)                            {
+		di as err "i must be a positive whole number."
 		exit 198
 	}
-	if ("`lowerbound'"                                       != "")           {
-		numlist " `lowerbound'", miss
-		loc        lowerbound =  "[" +										///
-								 ustrregexra(ustrregexra("`r(numlist)'",    ///
-								 "[.][a-z]*(\s|$)","None$1"),"\s+",", ") + "]"
+	if ("`zerodiagonal'" != ""    &  "`exactdiagonal'"       != "")           {
+		di as err "must specify either zerodiagonal or exactdiagonal option"
+		exit 198
 	}
-	else    loc    lowerbound    "[None]"
-	if ("`upperbound'"                                       != "")           {
-		numlist " `upperbound'", miss
-		loc        upperbound =  "[" +										///
-								 ustrregexra(ustrregexra("`r(numlist)'",    ///
-								 "[.][a-z]*(\s|$)","None$1"),"\s+",", ") + "]"
+	if ("`replacevalue'" != ""    &  "`keepestimates'"       != "")           {
+		di as err "must specify either replacevalue() or keepestimates option"
+		exit 198
 	}
-	else    loc    upperbound    "[None]"
-	if (`r' <  0 | `iterationlimit'          <  0)                            {
-		di as err "r() and iterationlimit() must be at least 1"
+	if (`r' <  1 | `iterationlimit' <  0 | `sweeplimit'       <  1)           {
+		di as err "r() and sweeplimit() must be at least 1, "				///
+		          "iterationlimit() non-negative"
 		exit 198
 	}
 	if ("`z'"                                                != "")         ///
@@ -152,27 +155,19 @@ program define tmpinv, eclass byable(recall)
 		di as err "rcond() must be -1 or lie in [0,1)"
 		exit 198
 	}
-	if ! (`tolerance' == -1 | (`tolerance' >= 0 & `tolerance' < 1))           {
-		di as err "tolerance() must be -1 or lie in [0,1)"
+	if ! (`tolerance' == -1 | (`tolerance' >  0 & `tolerance' < 1))           {
+		di as err "tolerance() must be -1 or lie in (0,1)"
 		exit 198
 	}
-	if ("`alpha'"                                            != "")           {
-		numlist " `alpha'"
-		loc        alpha       `r(numlist)'
-		foreach    a in        `alpha'                            {
-			if ! (`a' == -1 | (`a' >= 0 & `a' <= 1)) {
-				di as err "each value in alpha() must be -1 or lie in [0,1]"
-				exit 198
-			}
-			if   (`a' == -1                        ) {
-				loc alpha "None"
-				continue, break
-			}
-		}
-		if `: word count of `alpha''  > 1									///
-			loc alpha =      "[" + ustrregexra("`alpha'", "\s+", ", ") + "]"
+	sca                 `vars'    = ""				   // markout [if] [in]
+	foreach name in     `slackvars' `model' `brow' `bcol' `bval'              {
+		cap conf var    `name'
+		if ! _rc sca    `vars'    =   `vars' +  " `name'"
 	}
-	else    loc alpha     "None"
+	tempvar              touse
+	mark                `touse'  `if' `in'
+	if ("`missingokay'"  == ""                                 )			///
+	markout             `touse'  `=   `vars''
 	loc   _a       ", selectvar='`touse'', missingval=nan), dtype=float64"
 	loc   S_array  "None"
 	if  "`slackvars'"    != ""                                                {
@@ -209,37 +204,47 @@ program define tmpinv, eclass byable(recall)
 		mata: if (J(0,0,.)        !=      st_matrix("`bval'"             )) ///
 			  st_local("b_array3","array(Matrix.get('`bval''           ))");;
 	}
-	loc   i              =cond( `i',                 `i',                  1)
-	loc   j              =cond( `j',                 `j',                  1)
-	loc   zerodiagonal   =cond("`zerodiagonal'"!= "",        "True", "False")
+	loc   zerodiagonal   =cond("`zerodiagonal'"!= "",        "True",		///
+						  cond("`exactdiagonal'"!= "",     "'exact'", "False"))
 	loc   symmetric      =cond("`symmetric'"   != "",        "True", "False")
-	loc   replacevalue   =cond("`replacevalue'"!= "","`replacevalue'","None")
-	loc   r              =cond( `r',                 `r',                  1)
+	loc   lowerbound     =cond("`lowerbound'"  != "",                       ///
+						  "[" + ustrregexra(ustrtrim("`lowerbound'"),		///
+											"\s+", ", ") + "]",  "[None]")
+	loc   upperbound     =cond("`upperbound'"  != "",                       ///
+						  "[" + ustrregexra(ustrtrim("`upperbound'"),		///
+											"\s+", ", ") + "]",  "[None]")
+	loc   lowerbound     =ustrregexra("`lowerbound'", "\.[a-z]?(?=,|\])", "nan")
+	loc   upperbound     =ustrregexra("`upperbound'", "\.[a-z]?(?=,|\])", "nan")
+	loc   replacevalue   =cond("`keepestimates'"!= "",              "None",	///
+						  cond("`replacevalue'" != "", "`replacevalue'", "nan"))
+	loc   replacevalue   =cond(ustrregexm("`replacevalue'", "^\.[a-z]?$"),	///
+												"nan",       "`replacevalue'")
+	loc   slacksign      =cond("`slacksign'"   != "",       "False",  "None")
+	loc   scale          =cond("`scale'"       != "",        "True", "False")
 	loc   Z_array  "None"
 	if  "`z'"            != ""                                                {
-		mata: if (! hasmissing( _st_varindex(tokens("`z'"              )))) ///
-			  st_local("Z_array", "_(array(Data.get('`z''          `_a'))");;
 		mata: if (J(0,0,.)          !=    st_matrix("`z'"                )) ///
 			  st_local("Z_array", "array(Matrix.get('`z''              ))");;
 	}
 	loc   rcond          =cond( `rcond'        >   0,     "`rcond'",		///
 						  cond( `rcond'        <   0,        "True", "False"))
-	loc   tolerance      =cond( `tolerance'    >=  0, "`tolerance'",      "")
-	loc   iterationlimit =cond( `iterationlimit',"`iterationlimit'",      "")
+	loc   tolerance      =cond( `tolerance'    >   0, "`tolerance'",  "None")
+	loc   iterationlimit =cond( `iterationlimit',"`iterationlimit'",    "50")
 	loc   final          =cond("`final'"       == "",        "True", "False")
+	loc   alpha          =cond("`alpha'"       != "",  "`alpha'",     "None")
+	loc   solver         =cond("`solver'"      != "", "'`solver''",   "None")
 	if `"`cvxopt'"'      != ""												///
 	loc   cvxopt         =", " + ustrregexrf(`"`cvxopt'"',  "^\s*,",      "")
-	// estimate with the help of Python's CLSP module                           
-	sca                 `vars'    = ""
-	foreach name in     `constraints' `slackvars' `model' `b' `z'             {
-		cap conf var    `name'
-		if ! _rc sca    `vars'    =   `vars' +  " `name'"
+	cap python: dict(**{}  `cvxopt')			   /* keyword arguments only */
+	if _rc                                                                    {
+		di as err "cvxopt() must contain Python keyword arguments, e.g. "	///
+				  "max_iter=1000"
+		exit 198
 	}
-	tempvar              touse
-	mark                `touse'  `if' `in'
-	if ("`missingokay'"  == ""                                 )			///
-	markout             `touse'  `=   `vars''
-	if ("`b_array1'" == "None"  &        "`b_array2'" == "None")               {
+	loc   condtolerance  =cond( `condtolerance'<.,"`condtolerance'",  "None")
+	// estimate with pytmpinv: warnings are displayed as notes, an error
+	// exits with r(7102)
+	if ("`b_array1'" == "None"  |        "`b_array2'" == "None")              {
 		di as err "RHS error: brow() and bcol() are misspecified"
 		error 7102
 	}
@@ -258,13 +263,17 @@ program define tmpinv, eclass byable(recall)
 	                                        bounds=_b(`lowerbound',         ///
 	                                                  `upperbound'),        ///
 	                                 replace_value=`replacevalue',          ///
+	                                    slack_sign=`slacksign',             ///
+	                                         scale=`scale',                 ///
+	                                   sweep_limit=`sweeplimit',            ///
 	                                             r=`r',                     ///
 	                                             Z=`Z_array',               ///
 	                                         rcond=`rcond',                 ///
-	`=cond("`tolerance'"     !="",      "tolerance=`tolerance',",     "")'  ///
-	`=cond("`iterationlimit'"!="","iteration_limit=`iterationlimit',","")'  ///
+	                                     tolerance=`tolerance',             ///
+	                               iteration_limit=`iterationlimit',        ///
 	                                         final=`final',                 ///
 	                                         alpha=`alpha',                 ///
+	                                        solver=`solver',                ///
 	                                cond_tolerance=`condtolerance'          ///
 	                                                              `cvxopt'))
 	python:           `warnings' = [SFIToolkit.displayln('{txt}note: '+k  ) ///
@@ -280,43 +289,44 @@ program define tmpinv, eclass byable(recall)
 	eret post,         esample(`touse')
 	qui  count   if    e(sample)
 	eret sca N      =  r(N)
-	loc      code                                         "`TMPinv'.full "
+	loc      code      "`TMPinv'.full"
 	_store   full,     py(`code', True ) r(e) t(macro )
-	python:            Macro.setGlobal(   "s(tmpinv)",    "`TMPinv'.model"    )
-	if "`e(full)'"  == "True"												///
-			 python:   Macro.setGlobal(   "s(clsp)",      "`TMPinv'.model"    )
-	else     python:   Macro.setGlobal(   "e(reduced)",b64encode(compress(  ///
-	                                   dumps(           _s(`TMPinv'.model), ///
-	                                   protocol=HIGHEST_PROTOCOL),9)).decode())
-	loc      code   =  cond("`e(full)'" == "True","1","len(`TMPinv'.model)"   )
+	loc      code      "1 if `TMPinv'.full else len(`TMPinv'.model)"
 	_store   model_n,  py(`code', True ) r(e) t(macro )
-	loc      code                                         "`TMPinv'.x"
+	loc      code      "'.' if `TMPinv'.sweeps is None else `TMPinv'.sweeps"
+	_store   sweeps,   py(`code', True ) r(e) t(macro )
+	loc      code      "`TMPinv'.x"
 	_store   X,        py(`code'       ) r(e) t(matrix)
+	loc      code      "`TMPinv'.replaced.astype(float64)"
+	_store   replaced, py(`code'       ) r(e) t(matrix)
+	python:  Macro.setGlobal("e(tmpinv)",          _dump(`TMPinv'.model))
+	python:  del      `TMPinv'
 	eret loc cmdline   tmpinv  `0'
 	eret loc cmd       tmpinv
 	eret loc estat_cmd tmpinv estat
 	eret loc title     TMPinv estimation
-	_update `reduced'								   // switch result
-	_summary, noread								   // store summary
+	_update `reduced'								   // load the (block) fit
+	_summary										   // print summary
 end
 
 program define _estat, eclass
-	tempname tmp warnings error bar
-	// assert last result                                                       
-	cap conf mat e(z)
+	version 16.0
+	tempname tmp warnings error cv
+	// require a result of tmpinv in e()
+	cap conf mat e(X)
 	if _rc {
 		di as err "results of tmpinv not found"
 		exit 301
 	}
-	// syntax                                                                   
+	// syntax
 	syntax																	///
 	[anything], [															///
 		REDuced(int -1)														///
 		RESET THRESHold(real 0) BAR HBAR MATrix(name) NCOLs(int 1)			///
-		SAMPLEsize(int 50) SEED(int 0) DISTribution(string) PARTial			///
-		SIMulate Level(cilevel)												///
+		SAMPLEsize(int 50) SEED(int -1) DISTribution(string) PARTial		///
+		SIMulate Level(cilevel) ALPHAS(numlist >=0 <=1) FOLDS(int 5)		///
 	]
-	// adjust and preprocess options for Python's CLSP module                   
+	// check the options and convert them to arguments of the CLSP methods
 	if ("`anything'"                                         == "")           {
 		di as err "subcommand required"
 		exit 321
@@ -331,15 +341,18 @@ program define _estat, eclass
 	}
 	loc   reset          =cond("`reset'"       != "",        "True", "False")
 	loc   matrix         =cond("`matrix'"      != "",    "`matrix'","rmsa_i")
-	loc   seed           =cond( `seed',                    "`seed'",  "None")
+	loc   seed           =cond( `seed'         >=  0,      "`seed'",  "None")
 	loc   distribution   =cond("`distribution'"!= "",                       ///
 												  "'`distribution''", "None")
 	loc   partial        =cond("`partial'"     != "",        "True", "False")
 	loc   simulate       =cond("`simulate'"    != "",        "True", "False")
-	// compute the structural correlogram of the CLSP constraint system         
+	loc   alphas         =cond("`alphas'"      != "",                       ///
+						  "[" + ustrregexra(ustrtrim("`alphas'"),			///
+											"\s+", ", ") + "]",				///
+											"(0, 0.25, 0.5, 0.75, 1)")
+	// row-deletion correlogram of the constraint rows (CLSP.corr())
 	if  ustrregexm( `"`anything'"',                "^corr",      1)           {
-		_update  `reduced'							   // switch result
-		if     ("`e(full)'"                 ==     "True"         )  _read
+		_update  `reduced'							   // load the (block) fit
 		python:  `tmp', `warnings', `error' = _(None, False,                ///
 		                                         fun=`s(clsp)'.corr,        ///
 		                                **dict(reset=`reset',               ///
@@ -352,19 +365,10 @@ program define _estat, eclass
 			di as err      "``error''"
 			exit 7102
 		}
-		loc CLSP            `s(clsp)'				   // store results
-		foreach  s   in    rmsa                                               {
-			loc  code      "  `CLSP'.`s'"
-			_store  `s',   py(`code'       ) r(e) t(scalar)
-		}
-		foreach  s   in    rmsa_i rmsa_dkappaC rmsa_dkappaB rmsa_dkappaA	///
-						   rmsa_dnrmse rmsa_dzhat rmsa_dz rmsa_dx             {
-			loc  code      "  `CLSP'.`s'"
-			_store  `s',   py(`code'       ) r(e) t(matrix)
-		}
+		_storeall `s(clsp)'							   // store results
+		python:  Macro.setGlobal("e(tmpinv)",        _dump(`s(tmpinv)'))
 		python:  del    `warnings', `error'
-		mata: st_global("s(clsp)", "`CLSP'")
-		_summary, noread							   // store summary
+		_summary									   // display, store r()
 		if "`bar'"      != ""  |											///
 		   "`hbar'"     != ""                                                 {
 			loc b        = cond("`bar'" != "",    "bar", "hbar")
@@ -387,11 +391,9 @@ program define _estat, eclass
 		}
 		exit 0
 	}
-	// perform bootstrap or Monte Carlo t-tests on the NRMSE statistic from the 
-	// CLSP estimator                                                           
+	// bootstrap or Monte Carlo t-test of the NRMSE (CLSP.ttest())
 	if  ustrregexm( `"`anything'"',                "^ttest",     1)           {
-		_update  `reduced'							   // switch result
-		if     ("`e(full)'"                 ==     "True"         )  _read
+		_update  `reduced'							   // load the (block) fit
 		python:  `tmp', `warnings', `error' = _(None, False,                ///
 		                                         fun=`s(clsp)'.ttest,       ///
 		                                **dict(reset=`reset',               ///
@@ -408,112 +410,188 @@ program define _estat, eclass
 			di as err      "``error''"
 			exit 7102
 		}
-		loc CLSP            `s(clsp)'				   // store results
-		if "`seed'"                  != "None"								///
-		mata: st_global("e(seed)",         "`seed'"                           )
+		_storeall `s(clsp)'							   // store results
+		python:  Macro.setGlobal("e(tmpinv)",        _dump(`s(tmpinv)'))
 		if "`distribution'"          != "None"								///
 		mata: st_global("e(distribution)", subinstr("`distribution'","'","",.))
-		foreach  s   in    nrmse_ttest                                        {
-			loc  code      "  `CLSP'.`s'"
-			_store  `s',   py(`code'       ) r(e) t(matrix)
-		}
 		tempname f
 		mkf     `f'
 		frame   `f':   qui svmat    e(nrmse_ttest), n(nrmse_ttest)
 		frame   `f':   ren            nrmse_ttest*    nrmse_ttest
 		frame   `f':   qui sum
-		loc t   `r(N)' `r(mean)' `r(sd)' `e(nrmse)'
+		loc t   `r(N)' `r(mean)' `r(sd)'									///
+				`=cond("`partial'" == "True",e(nrmse_partial),e(nrmse))'
 		python:  del    `warnings', `error'
-		mata: st_global("s(clsp)", "`CLSP'")
-		_summary, noread							   // store summary
+		_summary									   // display, store r()
+		if `: word 1 of `t'' > 1 & real("`: word 4 of `t''") < .			///
 		ttesti  `t', l(`level')						   // print ttest
+		exit 0
+	}
+	// choice of alpha by K-fold cross-validation over the model rows
+	// (CLSP.cv_alpha())
+	if  ustrregexm( `"`anything'"',                "^cv",        1)           {
+		_update  `reduced'							   // load the (block) fit
+		python:  `tmp', `warnings', `error' = _(None, False,                ///
+		                                         fun=`s(clsp)'.cv_alpha,    ///
+		                                **dict(alphas=`alphas',             ///
+		                                        folds=`folds',              ///
+		                                         seed=`seed',               ///
+		                                        refit=False               ))
+		python:         `warnings' = [SFIToolkit.displayln('{txt}note: '+k) ///
+		                              for k in dict.fromkeys(str(w.message) ///
+		                              for w in `warnings'                 )]
+		python:                       Macro.setLocal("`error'", `error'   )
+		if "``error''"  != ""												  {
+			di as err      "``error''"
+			exit 7102
+		}
+		_storeall `s(clsp)'							   // store results
+		python:  Macro.setGlobal("e(tmpinv)",        _dump(`s(tmpinv)'))
+		python:  Matrix.store("`cv'",                _cv(`tmp'              ))
+		python:  Macro.setLocal("best",        str(`tmp'['best'       ]))
+		python:  Macro.setLocal("informative", str(`tmp'['informative']))
+		python:  Macro.setLocal("reason",      str(`tmp'['reason'     ]))
+		python:  del   `tmp', `warnings', `error'
+		qui _summary								   // store r()
+		mat colnames `cv' = alpha cv_rmse_mean cv_rmse_sd valid
+		di as res _n "Cross-validation of alpha (`folds' folds):"
+		matlist  `cv', names(columns) format(%12.0g) lines(oneline)
+		di as txt "  best alpha: "   as res "`best'"						///
+		   as txt "   informative: " as res "`informative'"
+		if "`reason'"   != "None"											///
+		di as txt "  reason: "       as res "`reason'"
+		mata:    st_rclear()                           // store results
+		mata:    st_matrix("r(cv)",          st_matrix("`cv'"             ))
+		mata:    st_matrixcolstripe("r(cv)", st_matrixcolstripe("`cv'"    ))
+		mata:    st_numscalar("r(best)",           strtoreal("`best'"     ))
+		mata:    st_global("r(informative)",                 "`informative'")
+		if "`reason'"   != "None"											///
+		mata:    st_global("r(reason)",                    `"`reason'"'    )
 		exit 0
 	}
 	di as err "{bf:estat `anything'} not valid"
 	exit 321
 end
 
-program define _read, sclass
+program define _update, eclass
 	version 16.0
+	args reduced
 	tempname tmp
-	// scalars, macros, and matrices in e()                                     
-	cap python:     `tmp'      = CLSP()
-	foreach  s   in    iteration_limit r rcond tolerance alpha kappaC		///
-					   kappaB kappaA rmsa r2_partial nrmse nrmse_partial      {
-			 if      "`s'"     == "rcond"									///
-		cap python: `tmp'.`s'  =  Scalar.getValue('e(`s')')                 ///
-		                       if Scalar.getValue('e(`s')') > 0 else (True  ///
-		                       if Scalar.getValue('e(`s')') < 0 else False)
-		else																///
-		cap python: `tmp'.`s'  =      Scalar.getValue('e(`s')')
+	// the fitted (block) models from e(tmpinv); the block e(model_i), or
+	// the block reduced (a negative position counts from the last), into
+	// e()
+	cap python:              `tmp' = _load(Macro.getGlobal("e(tmpinv)"   ))
+	if _rc {
+		di as err "results of tmpinv not found"
+		exit 301
 	}
-	foreach  s   in    final seed distribution                                {
-			 if      "`s'"     == "final"									///
-		cap python: `tmp'.`s'  = Macro.getGlobal('e(`s')') == "True"
-		else if      "`s'"     == "seed"									///
-		cap python: `tmp'.`s'  =  int(Macro.getGlobal('e(`s')'))
-		else if      "`s'"     == "distribution"                              {
-			python: `tmp'.rng  = random.default_rng(`tmp'.seed)
-			python: `tmp'.`s'  = lambda n:`tmp'.rng.`e(`s')'(size=(n, 1))
+	python:                          Macro.setGlobal("s(tmpinv)", "`tmp'" )
+	if ("`reduced'" != "" & "`reduced'" != "`e(model_i)'" )                   {
+		if               abs(`reduced') >   `e(model_n)'  {
+			di as err  "list index out of range"
+			exit 7102
 		}
-		else																///
-		cap python: `tmp'.`s'  =      Macro.getGlobal('e(`s')')
+		mata:  st_global("e(model_i)",   strofreal(  `reduced' < 0    ?     ///
+			                            `e(model_n)'+`reduced' + 1    :     ///
+			                                         `reduced'           ))
 	}
-	foreach  s   in    A C_idx b Z zhat z x y rmsa_i rmsa_dkappaC			///
-					   rmsa_dkappaB rmsa_dkappaA rmsa_dnrmse rmsa_dzhat		///
-					   rmsa_dz rmsa_dx nrmse_ttest z_lower z_upper x_lower	///
-					   x_upper y_lower y_upper                                {
-			 if      "`s'"     == "C_idx"									///
-		cap python: `tmp'.`s'  =    [int(i) for i in Matrix.get('e(C_idx)')[0]]
-		else if      "`s'"     == "b"										///
-		cap python: `tmp'.`s'  =     array(Matrix.get('e(rhs)'), dtype=float64)
-		else																///
-		cap python: `tmp'.`s'  =     array(Matrix.get('e(`s')'), dtype=float64)
+	mata:      st_global("s(clsp)",    "`s(tmpinv)'[`e(model_i)'-1]"      )
+	_storeall `s(clsp)'								   // store results
+end
+
+program define _storeall, eclass
+	version 16.0
+	args CLSP
+	// scalars, macros and matrices of the fitted (block) model in e()
+	foreach  s   in    iteration_limit r r_max rcond tolerance alpha rank	///
+					   rho residual kappaC kappaB kappaA rmsa rmsa_failures	///
+					   r2_partial nrmse nrmse_partial nrmse_ttest_failures	///
+					   slack_sign scale                                       {
+		loc  code             "`CLSP'.`s'"
+		_store  `s',   py(`code'       ) r(e) t(scalar)
 	}
-	cap sret loc tmpinv   `tmp'						   // store object
-	cap sret loc clsp     `tmp'
+	foreach  s   in    tol_v kkt_error bound_error eq_error                   {
+		loc  code             "`CLSP'.status.get('`s'')"
+		_store  `s',   py(`code'       ) r(e) t(scalar)
+	}
+	loc  code "int(`CLSP'.fixed.sum()) if `CLSP'.fixed is not None else 0"
+	_store   n_fixed,  py(`code'       ) r(e) t(scalar)
+	foreach  s   in    final seed distribution                                {
+		loc  code   =  cond(! inlist("`s'", "distribution"      ),			///
+							  "`CLSP'.`s'",									///
+							  "`CLSP'.`s'.__code__.co_names[-1]")
+		_store  `s',   py(`code', True ) r(e) t(macro )
+	}
+	foreach  s   in    step1 rho final solver retry polish                    {
+		loc  name   =  cond("`s'" == "rho",   "rho_source",					///
+					   cond("`s'" == "final", "final_status", "`s'"))
+		loc  code             "`CLSP'.status.get('`s'')"
+		_store  `name', py(`code', True ) r(e) t(macro )
+	}
+	foreach  s   in    A C_idx b Z zhat0 zhat z x y sv_discarded x_lb x_ub	///
+					   rmsa_i rmsa_dkappaC rmsa_dkappaB rmsa_dkappaA		///
+					   rmsa_dnrmse rmsa_dzhat rmsa_dz rmsa_dx nrmse_ttest	///
+					   z_lower z_upper x_lower x_upper y_lower y_upper        {
+		loc  code             "_f(`CLSP'.`s')"
+		_store  `s',   py(`code'       ) r(e) t(matrix)
+	}
 end
 
 program define _reorder, eclass
 	version 16.0
 	loc rows =  e(C_idx)[1, 1]
 	loc cols =  e(C_idx)[1, 2]
-	// scalars, macros, and matrices in e()                                     
-	foreach  s   in    N iteration_limit r rcond tolerance alpha kappaC		///
-					   kappaB kappaA rmsa r2_partial nrmse nrmse_partial      {
-		mata:          st_numscalar("e(`s')",      st_numscalar("e(`s')"),  ///
-									anyof(("iteration_limit"),    "`s'" )   ///
+	// e(): hide the internal results, label the rows and columns of the
+	// matrices (C/S/M blocks)
+	foreach  s   in    N iteration_limit r r_max rcond tolerance alpha rank	///
+					   rho residual kappaC kappaB kappaA rmsa rmsa_failures	///
+					   r2_partial nrmse nrmse_partial nrmse_ttest_failures	///
+					   slack_sign scale n_fixed tol_v kkt_error bound_error	///
+					   eq_error                                               {
+		cap mata:      st_numscalar("e(`s')",      st_numscalar("e(`s')"),  ///
+									anyof(("iteration_limit", "r_max",		///
+										   "tol_v", "rmsa_failures",		///
+										   "nrmse_ttest_failures"), "`s'")	///
 									?      "hidden" :"visible"          )
 	}
-	foreach  s   in    distribution seed final model_n model_i reduced		///
-					   full title estat_cmd cmd cmdline                       {
-		mata:             st_global("e(`s')",         st_global("e(`s')"),  ///
-									anyof(("full", "reduced"),    "`s'" )   ///
+	foreach  s   in    distribution seed final step1 rho_source             ///
+					   final_status solver retry polish sweeps model_n		///
+					   model_i full tmpinv title estat_cmd cmd cmdline        {
+		cap mata:         st_global("e(`s')",         st_global("e(`s')"),  ///
+									anyof(("full", "tmpinv"),    "`s'" )    ///
 									?      "hidden" :"visible"          )
 	}
 	foreach  s   in    y_upper y_lower x_upper x_lower z_upper z_lower		///
 					   nrmse_ttest rmsa_dx rmsa_dz rmsa_dzhat rmsa_dnrmse	///
-					   rmsa_dkappaA rmsa_dkappaB rmsa_dkappaC rmsa_i y x z	///
-					   zhat X Z rhs C_idx A                                   {
-		mata:             st_matrix("e(`s')",         st_matrix("e(`s')"),  ///
-									anyof(("Z","rhs","C_idx","A"),"`s'" ) | ///
-									ustrregexm("`s'","(rmsa|ttest)",   1)   ///
-									?      "hidden" :"visible"          )
+					   rmsa_dkappaA rmsa_dkappaB rmsa_dkappaC rmsa_i x_ub	///
+					   x_lb sv_discarded y x z zhat zhat0 replaced X Z rhs	///
+					   C_idx A                                                {
 		cap conf mat e(`s')
 		if      _rc                   continue
-		if      inlist(  "`s'",            "X","x","x_lower","x_upper"  )	///
-		mata:   st_local( "x" ,     cols(st_matrix("e(`s')")) ==  1         ///
-			                               ?      `","`s'""'      :  "" )
-		if               "`x'" == ""  continue   /* skip if non-vector       */
+		mata:             st_matrix("e(`s')",         st_matrix("e(`s')"),  ///
+									anyof(("Z","rhs","C_idx","A",			///
+										   "sv_discarded"),"`s'") |			///
+									ustrregexm("`s'","(rmsa|ttest)",   1)   ///
+									?      "hidden" :"visible"          )
+		loc     x     ""
+		if      inlist(  "`s'",            "x","x_lower","x_upper"      )	///
+		loc     x     =   cond(colsof(e(`s')) == 1, `","`s'""', "skip")
+		if               "`x'" == "skip"  continue /* skip if non-vector     */
+		if      inlist(  "`s'", "sv_discarded", "x_lb", "x_ub", "X",		///
+								"replaced"                              )	///
+		continue
+		if      matmissing(e(`s')) & rowsof(e(`s')) * colsof(e(`s')) == 1	///
+		continue                                   /* skip if empty          */
 		mata:   tmp =           st_matrixrowstripe("e(`s')"             )
 			 if inlist(  "`s'", "A","rhs"                               )	///
 		mata:   tmp[.,          1] =             J( rows(tmp),    1, "M");  ///
-			    tmp[1..`rows',  1] =             J(`rows',        1, "C");
+			    if (`rows') tmp[1..`rows', 1] =  J(`rows',        1, "C");;
 		else if inlist(  "`s'", "C_idx"                                 )	///
 		mata:   tmp =                             ("",               "C");
-		else if inlist(  "`s'", "Z","zhat","z","z_lower","z_upper"   `x')	///
+		else if inlist(  "`s'", "Z","zhat","zhat0","z","z_lower",           ///
+								"z_upper"                            `x')	///
 		mata:   tmp[.,          1] =             J( rows(tmp),    1, "S");  ///
-			    tmp[1..`cols',  1] =             J(`cols',        1, "C");
+			    if (`cols') tmp[1..`cols', 1] =  J(`cols',        1, "C");;
 		else if inlist(  "`s'", "y","y_lower","y_upper"                 )	///
 		mata:   tmp[.,          1] =             J( rows(tmp),    1, "S");
 		mata:                   st_matrixrowstripe("e(`s')",                ///
@@ -521,19 +599,17 @@ program define _reorder, eclass
 		mata:   tmp =           st_matrixcolstripe("e(`s')"             )
 			 if inlist(  "`s'", "A","Z"                                 )	///
 		mata:   tmp[.,          1] =             J( rows(tmp),    1, "S");  ///
-			    tmp[1..`cols',  1] =             J(`cols',        1, "C");
+			    if (`cols') tmp[1..`cols', 1] =  J(`cols',        1, "C");;
 		else if inlist(  "`s'", "C_idx"                                 )	///
 		mata:   tmp =                             ("","rows")\("","cols");
-		else if inlist(  "`s'", "rmsa_dzhat","rmsa_dz","rmsa_dx"        )	///
-		mata:   tmp[.,          1] =             J( rows(tmp),    1, "S");  ///
-			    tmp[1..`cols',  1] =             J(`cols',        1, "C");
 		else																///
 		mata:   tmp =                             ("",             "`s'");
 		mata:                   st_matrixcolstripe("e(`s')",                ///
 			                    /* column stripes     */ tmp            )
 	}
-	// macros and matrices in r()                                               
-	foreach  s   in    inverse                                                {
+	// r(): the summary macros and the min, max, mean and sd of the bands
+	// and of the correlogram
+	foreach  s   in    inverse x_bounds                                       {
 		mata:             st_global("r(`s')",         st_global("r(`s')"))
 	}
 	foreach  s   in    y_upper y_lower x_upper x_lower z_upper z_lower		///
@@ -542,6 +618,10 @@ program define _reorder, eclass
 		mata:             st_matrix("r(`s')",         st_matrix("r(`s')"))
 		cap conf mat r(`s')
 		if _rc   continue
+		if colsof(r(`s')) != 4 {                 /* drop if empty            */
+			mata:         st_matrix("r(`s')",                       J(0,0,.))
+			continue
+		}
 		mata:                   st_matrixrowstripe("r(`s')",  ("","`s'" ))
 		mata:                   st_matrixcolstripe("r(`s')",                ///
 			                                      ("","min" )\("","max" )\  ///
@@ -556,7 +636,7 @@ program define _store, eclass
 	syntax name, PYthon(string asis) Result(string) Type(string)
 	loc result =             substr(strlower("`result'"),             1, 1)
 	loc type   =          strproper(strlower("`type'"                    ))
-	// scalars, macros, and matrices in e() and r()                             
+	// store a Python value as a scalar, macro or matrix in e() or r()
 	mata:     st_local("_type",    ("scalar",      "local",   "matrix"   )[ ///
 		               selectindex(("Scalar",      "Macro",   "Matrix"   )  ///
 		                           :==                          "`type'")])
@@ -583,7 +663,6 @@ end
 program define _summary, sclass
 	version 16.0
 	tempname tmp warnings error
-	if "`1'" == ""    _read
 	python:  `tmp', `warnings', `error' = _(None, False,                    ///
 	                                         fun=`s(clsp)'.summary,         ///
 	                              **dict(display=False                    ))
@@ -596,17 +675,17 @@ program define _summary, sclass
 		exit 7102
 	}
 	mata:    st_rclear()                               // store results
-	foreach  s   in    inverse                                                {
+	foreach  s   in    inverse x_bounds                                       {
 		loc  code      "`tmp'['`s'']"
 		cap _store `s', py(`code', True ) r(r) t(macro )
 	}
 	foreach  s   in    rmsa_i rmsa_dkappaC rmsa_dkappaB rmsa_dkappaA		///
 					   rmsa_dnrmse rmsa_dzhat rmsa_dz rmsa_dx				///
 					   z_lower z_upper x_lower x_upper y_lower y_upper        {
-		loc  code      "`tmp'['`s'']"
+		loc  code      "_f(`tmp'['`s''])"
 		cap _store `s', py(`code'       ) r(r) t(matrix)
 	}
-	foreach  v   in           `s(tmpinv)' `s(clsp)' `tmp' `warnings' `error'  {
+	foreach  v   in           `s(tmpinv)' `tmp' `warnings' `error'            {
 		cap  python:    del   `v'
 	}
 	cap sret loc tmpinv  ""
@@ -616,28 +695,40 @@ program define _summary, sclass
 	di as  res  _n                                               "Reduced "	///
 	   ustrregexrf(strproper("`e(title)'"), "tm\w+", "TMPinv", 1) " Model:"	///
 	   as  txt  _n  %-20s                                     "  Position:"	///
-	   as  res      %18s                    " `e(model_i)' of `e(model_n)'"
+	   as  res      %18s                    " `e(model_i)' of `e(model_n)'"	///
+	   as  txt  _n  %-20s                                     "  Sweeps:"	///
+	   as  res      %18s                                       " `e(sweeps)'"
 	loc p  "partial"
 	di as  res  _n "Estimator Configuration:"		   // print results
 	mata:  display(_sprint("Generalized inverse",  st_global("r(inverse)"  )))
-	mata:  display(_sprint("Iterations (r)",    st_numscalar("e(r)"        )))
+	mata:  display(_sprint("Iterations (r)",  _int(st_numscalar("e(r)"     ))))
 	mata:  display(_sprint("Tolerance",         st_numscalar("e(tolerance)")))
 	mata:  display(_sprint("Final correction",     st_global("e(final)"    )))
 	mata:  display(                                usubinstr(               ///
 				  _sprint("Regularization (a)", st_numscalar("e(alpha)")),  ///
 				  "(a)",  "(α)",  .                                         ))
+	if "`e(retry)'" != "" & "`e(retry)'" != "None"							///
+	mata:  display(_sprint("Step 2 retry",         st_global("e(retry)"    )))
+	mata:  display(_sprint("Bounds (x)",           st_global("r(x_bounds)" )))
+	mata:  display(_sprint("Slack sign (S ≥ 0)",  ("False","True")[         ///
+		                                   st_numscalar("e(slack_sign)") + 1]))
+	mata:  display(_sprint("Column scaling",      ("False","True")[         ///
+		                                   st_numscalar("e(scale)"     ) + 1]))
+	mata:  display(_sprint("Fixed variables", _int(st_numscalar("e(n_fixed)"))))
 	di as  res  _n "Numerical Stability:"
 	mata:  display(_sprint("kappaC",            st_numscalar("e(kappaC)"   )))
 	mata:  display(_sprint("kappaB",            st_numscalar("e(kappaB)"   )))
 	mata:  display(_sprint("kappaA",            st_numscalar("e(kappaA)"   )))
+	mata:  display(_sprint("rank",            _int(st_numscalar("e(rank)"  ))))
 	cap conf sca e(rmsa)
-	if ! _rc																///
+	loc corr = ! _rc
+	if `corr' loc corr = e(rmsa) < .
+	if `corr'																///
 	mata:  display(_sprint("rmsa",              st_numscalar("e(rmsa)"     )))
-	cap conf mat r(rmsa_dz)
-	if ! _rc																///
+	if `corr'																///
 	foreach s in   rmsa_i rmsa_dkappaC rmsa_dkappaB rmsa_dkappaA			///
 				   rmsa_dnrmse rmsa_dzhat rmsa_dz rmsa_dx                     {
-		mata: display(_sprint("`s'",               st_matrix("r(`s')"      )))
+		mata: display(_sprint(usubstr("`s'", 6, .), st_matrix("r(`s')"     )))
 	}
 	di as  res  _n "Goodness of Fit:"
 	mata:  display(_sprint("r2_`p'",            st_numscalar("e(r2_`p')"   )))
@@ -650,56 +741,7 @@ program define _summary, sclass
 	}
 end
 
-program define _update, eclass
-	version 16.0
-	args reduced
-	tempname tmp
-	if ("`e(full)'" != "True"                                        )        {
-		if (                               "`s(tmpinv)'" == "") {
-			python:              `tmp'= _l(loads(decompress(b64decode(      ///
-			                               Macro.getGlobal("e(reduced)"   )))))
-			python:                        Macro.setGlobal("s(tmpinv)","`tmp'")
-		}
-		if ("`reduced'" != "" & "`reduced'" != "`e(model_i)'" ) {
-			if               abs(`reduced') >   `e(model_n)'  {
-				di as err  "list index out of range"
-				exit 7102
-			}
-			mata:  st_global("e(model_i)",   strofreal(  `reduced' < 0    ? ///
-				                            `e(model_n)'+`reduced' + 1    : ///
-				                                         `reduced'           ))
-		}
-		mata:      st_global("s(clsp)",    "`s(tmpinv)'[`e(model_i)'-1]"      )
-		if ("`e(distribution)'"             != ""             ) {
-			loc      s         "rng"
-			python: `s(clsp)'.`s'= random.default_rng(   `s(clsp)'.seed       )
-			loc      s         "distribution"
-			python: `s(clsp)'.`s'= lambda n:`s(clsp)'.rng.`e(`s')'(size=(n, 1))
-		}
-	}
-	if ("`e(full)'" == "True" &            "`e(final)'"  != "") exit 0
-	foreach  s   in    iteration_limit r rcond tolerance alpha kappaC		///
-					   kappaB kappaA r2_partial nrmse nrmse_partial           {
-		loc  code             "`s(clsp)'.`s'"
-		_store  `s',   py(`code'       ) r(e) t(scalar)
-	}
-	mata:          st_global("e(cmdline)", ustrregexrf(                     ///
-		           st_global("e(cmdline)"),"(res[ult]*)[(][^)]+[)]",        ///
-		                                   "$1(`e(normal_i)')"    ))
-	foreach  s   in    final seed distribution                                {
-		loc  code   =  cond( !   inlist("`s'", "distribution"      ),		///
-							  "`s(clsp)'.`s'",								///
-							  "`s(clsp)'.`s'.__code__.co_names[-1]")
-		_store  `s',   py(`code', True ) r(e) t(macro )
-	}
-	foreach  s   in    A C_idx b Z zhat z x y z_lower z_upper x_lower		///
-											  x_upper y_lower y_upper         {
-		loc  code             "`s(clsp)'.`s'"
-		_store  `s',   py(`code'       ) r(e) t(matrix)
-	}
-end
-
-* Mata code ***************                                                     
+* Mata code ***************
 version 16.0
 
 loc RS           real scalar
@@ -711,11 +753,13 @@ mata set matastrict on
 
 `SS' _sprint(`SS' l,    `TR' v)
 {
+    `SS'  t
+    t     = l + ":"                                     /* pad by characters */
     if (orgtype(v) == "scalar")
-    return("  {txt}" + sprintf("%-20s", l + ":")                              +
+    return("  {txt}" + t + max((0, 20 - ustrlen(t))) * " "                    +
              "{res}" + sprintf( "%16s", _format(v,    10)))
     else
-    return("  {txt}" + sprintf("%-16s", l + ":") +  "min="                    +
+    return("  {txt}" + t + max((0, 16 - ustrlen(t))) * " " +  "min="          +
              "{res}" + sprintf( "%10s", _format(v[1], 10))                    +
            "  {txt}"                             +  "max="                    +
              "{res}" + sprintf( "%10s", _format(v[2], 10))                    +
@@ -723,6 +767,10 @@ mata set matastrict on
              "{res}" + sprintf( "%10s", _format(v[3], 10))                    +
            "  {txt}"                             +   "sd="                    +
              "{res}" + sprintf( "%10s", _format(v[4], 10)))
+}
+`SS' _int(`RS' x)
+{
+    return(x < . ? strofreal(x, "%21.0f") : ".")    /* counts as integers    */
 }
 `SS' _format(`TR' x, |  `RS' w)
 {
@@ -742,7 +790,7 @@ mata set matastrict on
 }
 end
 
-* Python 3 code ***********                                                     
+* Python 3 code ***********
 version 16.0
 python:
 # Stata Function Interface
@@ -754,14 +802,18 @@ from   pickle    import dumps,   loads, HIGHEST_PROTOCOL
 from   base64    import b64encode,      b64decode
 from   bz2       import compress,       decompress
 try:
-    from  numpy  import nan, array, ndarray, float64, random
-    from  clsp   import CLSP
-    from  tmpinv import tmpinv
+    from   numpy  import nan, array, ndarray, float64, random, isfinite, where
+    from   clsp   import CLSP
+    import tmpinv as _tmpinv
+    from   tmpinv import tmpinv
+    if  int(_tmpinv.__version__.split('.')[0]) < 5:
+        raise ImportError
 except:
-    SFIToolkit.errprint('pytmpinv not found; install from PyPI')
+    SFIToolkit.errprint('pytmpinv 5.0.0 or later not found; install from PyPI')
     SFIToolkit.error(7102)
 
-def _(x, flag=False, fun=None, **kwargs):              # preprocess output
+def _(x, flag=False, fun=None, **kwargs):              # x for Stata, or fun()
+                                                       # with warnings caught
     if  fun is None:
         return  (str(x)           if flag                         else
                  float('nan')     if x is None  or (isinstance(x, ndarray)
@@ -784,33 +836,41 @@ def _(x, flag=False, fun=None, **kwargs):              # preprocess output
                 error  = str(   e)
         return  result, warnings, error
 
-def _b(l, u):                                          # preprocess bounds
-    bounds         =  [(a,b) for a,b in zip_longest(l, u, fillvalue=None)]
-    if bounds      == [(None, None)]:
+def _b(l, u):                                          # (lo, hi) pairs
+    f      = lambda v: None if v is None or v != v else float(v)
+    n      = max(len(l), len(u))                       # a single value
+    l      = l * n if len(l) == 1 else l               # applies to all
+    u      = u * n if len(u) == 1 else u               # cells
+    bounds = [(f(a), f(b)) for a, b in zip_longest(l, u, fillvalue=None)]
+    if  bounds == [(None, None)]:
         return None
-    if len(bounds) == 1:
-        return bounds[0]
-    else:
-        return bounds
+    return bounds[0] if len(bounds) == 1 else bounds
 
-def _s(m):                                             # clear for storing
-    result  = []
-    for obj in m:
-        d   = {}
-        for k, v in vars(obj).items():
-            if k in ('rng',) or k.startswith('_') or callable(v):
-                continue
-            d[k] = v
-        result.append(d)
-    return  result
+def _f(x):                                             # ±inf, nan: missing
+    if  isinstance(x, dict):
+        x = list(x.values())
+    if  x is None:
+        return None
+    x = array(x, dtype=float64)
+    return where(isfinite(x), x, nan)
 
-def _l(l):                                             # clear for loading
-    result  = []
-    for d   in l:
-        obj = CLSP()
-        for k, v in d.items():
-            setattr(obj, k, v)
-        result.append(obj)
-    return  result
+def _cv(d):                                            # cv_alpha() table
+    return array([d['alpha'], d['cv_rmse_mean'], d['cv_rmse_sd'],
+                  d['valid']], dtype=float64).T
+
+def _dump(l):                                          # fitted states for e()
+    l = l if isinstance(l, list) else [l]
+    d = [{k: v for k, v in vars(m).items()
+          if not (k in ('rng',) or k.startswith('_') or callable(v))}
+         for m in l]
+    return b64encode(compress(dumps(d, protocol=HIGHEST_PROTOCOL), 9)).decode()
+
+def _load(s):                                          # ... and back
+    result = []
+    for d in loads(decompress(b64decode(s))):
+        m  = CLSP()
+        m.__dict__.update(d)
+        m.rng = random.default_rng(m.seed)
+        result.append(m)
+    return result
 end
-* an extra line to even the total number
