@@ -945,18 +945,19 @@ system, they are traded off against each other and are not met exactly. Exact
 restrictions are available only as bounds (non-negativity, upper limits, fixed
 cells by equal bounds, {cmd:exactdiagonal}); signed slacks ({cmd:slackvars()})
 make a total an inequality only on its feasible side.{p_end}
-{phang}{c -} {bf:Reduced model.} Without a cutoff {cmd:rcond()}, the sweeps of a reduced model
-converge toward a least-squares fit of the full problem, but not necessarily toward
-the minimum-norm (Step 2) solution of the full model, so that the estimate differs
-from the full-model estimate when the least-squares solution is not unique. A
-cutoff {cmd:rcond()} applies to the singular values of each block separately, so
-that the sweeps then fit another objective than the full model with the same
-cutoff. The
-convergence is linear and can be slow (one CLSP fit per block and sweep);
-reaching {cmd:sweeplimit()} issues a note. The model rows must select cells,
-signed slacks and grouped totals ({it:i}, {it:j} > 1) are not supported, and the
-stored diagnostics refer to the block fits of the last sweep only
-({cmd:e(model_i)}, {cmd:e(model_n)}).{p_end}
+{phang}{c -} {bf:Reduced model.} If every block keeps the nonzero singular
+directions needed for its least-squares update (as with the default cutoff), the
+sweeps of a reduced model converge toward a least-squares fit of the full
+problem, but not necessarily toward the minimum-norm (Step 2) solution of the
+full model, so that the estimate differs from the full-model estimate when the
+least-squares solution is not unique. A cutoff {cmd:rcond()} applies to the
+singular values of each block separately, so that the sweeps then fit another
+objective than the full model with the same cutoff, and the result depends on
+the partition {cmd:reduced()}. The convergence is linear and can be slow (one
+CLSP fit per block and sweep); reaching {cmd:sweeplimit()} issues a note. The
+model rows must select cells, signed slacks and grouped totals ({it:i}, {it:j} >
+1) are not supported, and the stored diagnostics refer to the block fits of the
+last sweep only ({cmd:e(model_i)}, {cmd:e(model_n)}).{p_end}
 {phang}{c -} {bf:Symmetrization after the fit.} {cmd:symmetric} averages the
 estimate with its transpose after the fit: asymmetric bounds can then be
 violated (the cells concerned are set to {cmd:replacevalue()}), and known cells
