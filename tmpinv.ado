@@ -1,9 +1,9 @@
-*! version 2.0.0  27nov2026  I I Bolotov
+*! version 2.1.0  05dec2026  I I Bolotov
 program define tmpinv, eclass byable(recall)
 	version 16.0
 	/*
 		tmpinv estimates Tabular Matrix Problems via Pseudoinverse Estimation
-		(TMPinv) with the Python modules pytmpinv and pyclsp (5.0.0 or later).
+		(TMPinv) with the Python modules pytmpinv and pyclsp (5.1.0 or later).
 		A table X, e.g. a transaction matrix or an input-output table, is
 		estimated from its row and column totals, known cells and bounds on the
 		cells by the two steps of CLSP: a pseudoinverse estimate with the bounds
@@ -11,11 +11,13 @@ program define tmpinv, eclass byable(recall)
 		Ridge or Elastic Net sense (alpha).
 
 		A reduced model is estimated by block-coordinate (Gauss-Seidel) sweeps
-		over contiguous blocks. The fitted (block) models are stored in
-		e(tmpinv) for estat and for the replay of a block (reduced()).
+		over contiguous blocks, whose convergence and check are stored in
+		e(converged), e(check_change) and e(check_residual). The fitted (block)
+		models are stored in e(tmpinv) for estat and for the replay of a block
+		(reduced()).
 
 		Author: Ilya Bolotov, MBA, Ph.D.
-		Date: 27 November 2026
+		Date: 5 December 2026
 	*/
 	tempname vars TMPinv warnings error
 	// replay last result
@@ -38,8 +40,8 @@ program define tmpinv, eclass byable(recall)
 	[anything] [if] [in], [													///
 		REDuced(int -1) BROW(string) BCOL(string) BVAL(string)				///
 		Slackvars(string) MODel(string) i(int 1) j(int 1) ZERODiagonal		///
-		EXACTdiagonal SYMmetric LOWERbound(numlist miss)					///
-		UPPERbound(numlist miss) REPLACEvalue(numlist miss max=1)			///
+		EXACTdiagonal SYMmetric LOWERbound(string)                          ///
+		UPPERbound(string) REPLACEvalue(string)                             ///
 		KEEPestimates noSLACKSign SCALE SWEEPlimit(int 100) r(int 1)		///
 		Z(name) RCOND(real 0) TOLerance(real -1) ITERationlimit(int 0)		///
 		noFINAL																///
@@ -52,6 +54,10 @@ program define tmpinv, eclass byable(recall)
 		exit 198
 	}
 	loc options             `"`options'    reduced(`reduced')"'
+	// bounds as typed, at full double precision
+	_fullnumlist lowerbound   `"`lowerbound'"'
+	_fullnumlist upperbound   `"`upperbound'"'
+	_fullnumlist replacevalue `"`replacevalue'"' 1
 	if           ustrregexm( `"`anything'"',       "^estat",     1)           {
 		_estat `=ustrregexrf(`"`anything'"',       "^estat", "", 1)', `options'
 		exit 0
@@ -132,8 +138,12 @@ program define tmpinv, eclass byable(recall)
 		}
 		else       if `rc' == 103 error 103
 	}
-	if (`i' <  1            | `j'            <  1)                            {
+	if (`i' <  1)                                                             {
 		di as err "i must be a positive whole number."
+		exit 198
+	}
+	if (`j' <  1)                                                             {
+		di as err "j must be a positive whole number."
 		exit 198
 	}
 	if ("`zerodiagonal'" != ""    &  "`exactdiagonal'"       != "")           {
@@ -295,6 +305,14 @@ program define tmpinv, eclass byable(recall)
 	_store   model_n,  py(`code', True ) r(e) t(macro )
 	loc      code      "'.' if `TMPinv'.sweeps is None else `TMPinv'.sweeps"
 	_store   sweeps,   py(`code', True ) r(e) t(macro )
+	loc      code      "None if `TMPinv'.converged is None else "
+	loc      code      "`code'float(`TMPinv'.converged)"
+	_store   converged, py(`code'      ) r(e) t(scalar)
+	foreach  s   in    change residual                                        {
+		loc  code      "None if `TMPinv'.check is None else "
+		loc  code      "`code'`TMPinv'.check['`s'']"
+		_store check_`s', py(`code'    ) r(e) t(scalar)
+	}
 	loc      code      "`TMPinv'.x"
 	_store   X,        py(`code'       ) r(e) t(matrix)
 	loc      code      "`TMPinv'.replaced.astype(float64)"
@@ -547,7 +565,7 @@ program define _reorder, eclass
 					   rho residual kappaC kappaB kappaA rmsa rmsa_failures	///
 					   r2_partial nrmse nrmse_partial nrmse_ttest_failures	///
 					   slack_sign scale n_fixed tol_v kkt_error bound_error	///
-					   eq_error                                               {
+					   eq_error converged check_change check_residual         {
 		cap mata:      st_numscalar("e(`s')",      st_numscalar("e(`s')"),  ///
 									anyof(("iteration_limit", "r_max",		///
 										   "tol_v", "rmsa_failures",		///
@@ -698,6 +716,15 @@ program define _summary, sclass
 	   as  res      %18s                    " `e(model_i)' of `e(model_n)'"	///
 	   as  txt  _n  %-20s                                     "  Sweeps:"	///
 	   as  res      %18s                                       " `e(sweeps)'"
+	cap conf sca e(converged)						   // sweeps settled
+	if ("`e(full)'" != "True" & ! _rc)                                        {
+		mata:  display(_sprint("Converged",   ("False","True")[             ///
+			                               st_numscalar("e(converged)" ) + 1]))
+		mata:  display(_sprint("Check (change)",                           ///
+			                                st_numscalar("e(check_change)"  )))
+		mata:  display(_sprint("Check (residual)",                         ///
+			                                st_numscalar("e(check_residual)")))
+	}
 	loc p  "partial"
 	di as  res  _n "Estimator Configuration:"		   // print results
 	mata:  display(_sprint("Generalized inverse",  st_global("r(inverse)"  )))
@@ -804,12 +831,16 @@ from   bz2       import compress,       decompress
 try:
     from   numpy  import nan, array, ndarray, float64, random, isfinite, where
     from   clsp   import CLSP
+    import clsp   as _clsp
     import tmpinv as _tmpinv
     from   tmpinv import tmpinv
-    if  int(_tmpinv.__version__.split('.')[0]) < 5:
+    from   re     import findall                       # (major, minor) ≥ 5.1
+    if  any(tuple(int(v) for v in findall(r'\d+', m.__version__)[:2]) < (5, 1)
+            for m in (_tmpinv, _clsp)):
         raise ImportError
 except:
-    SFIToolkit.errprint('pytmpinv 5.0.0 or later not found; install from PyPI')
+    SFIToolkit.errprint('pytmpinv 5.1.0 or later (with pyclsp 5.1.0 or later) '
+                        'not found; install from PyPI')
     SFIToolkit.error(7102)
 
 def _(x, flag=False, fun=None, **kwargs):              # x for Stata, or fun()
@@ -873,4 +904,39 @@ def _load(s):                                          # ... and back
         m.rng = random.default_rng(m.seed)
         result.append(m)
     return result
+end
+
+program define _fullnumlist
+	version 16.0
+	/*
+		numlist at full double precision: syntax checks the list as before,
+		but its result keeps 13 significant digits, so each number is taken
+		as typed, written with 18 significant digits (%25.17e: %25.17g
+		dropped a digit, e.g. 1.2345678901234567e+19 became the next double)
+		and kept as typed if that does not give the same double; a token
+		that numlist expands (a range such as 0/5, or 1e400, a missing
+		value) is expanded alone
+	*/
+	args lname list max
+	if (`"`list'"' == "") exit
+	loc 0 `", `lname'(`list')"'
+	syntax , `lname'(numlist miss `=cond("`max'" != "", "max=`max'", "")')
+	loc out
+	foreach t of loc list {
+		if      ustrregexm("`t'", "^\.[a-z]?$") loc out `out' `t'
+		else if (real("`t'") < .)                                           {
+			loc v  = strtrim(string(real("`t'"), "%25.17e"))
+			if (real("`v'") != real("`t'")) loc v `t'
+			loc out `out' `v'
+		}
+		else                                                                {
+			cap numlist "`t'", miss
+			if _rc                                                          {
+				c_local `lname' ``lname''          // as numlist expands it
+				exit
+			}
+			loc out `out' `r(numlist)'
+		}
+	}
+	c_local `lname' `out'
 end
