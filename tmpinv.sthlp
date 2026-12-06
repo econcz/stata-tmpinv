@@ -502,10 +502,13 @@ The same estimator is available in Python
 ({browse "https://pypi.org/project/pytmpinv/":pytmpinv}), R
 ({browse "https://cran.r-project.org/package=rtmpinv":rtmpinv}), Julia
 ({browse "https://github.com/econcz/TMPinv.jl":TMPinv.jl}, a port of rtmpinv)
-and MATLAB ({browse "https://github.com/econcz/mtmpinv":mtmpinv}), whose Julia
-and MATLAB ports follow the CLSP 5.0 methodology; their READMEs contain similar
-examples with their output (examples with random data differ by the
-random-number generator).
+and MATLAB ({browse "https://github.com/econcz/mtmpinv":mtmpinv}, which needs
+the Optimization Toolbox only for {it:α} < 1). The MATLAB package is also on
+{browse "https://www.mathworks.com/matlabcentral/fileexchange/185405-mtmpinv":MATLAB Central File Exchange}
+and, as {cmd:matlab-mtmpinv}, in the conda channel {cmd:ilyabolotov}. Like this
+command, the Julia and MATLAB ports follow the CLSP 5.1 methodology; their
+READMEs contain similar examples with their output (examples with random data
+differ by the random-number generator).
 
 {marker examples}{...}
 {title:Examples}
